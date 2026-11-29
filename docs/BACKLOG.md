@@ -115,6 +115,7 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 
 | 编号 | 问题一句话 | 修复日期 | 证据 |
 |---|---|---|---|
+| G-40 | 重开一节时续播点在结尾 → 视频一开就 ended、画面不动、学时卡住 | 2026-11-29 | devlog `2026-11-29-06`，`test_gxks_open_section_resume.py` 7 条；**实测 1319 从 32/52 → 54/52 达标** |
 | G-37 | 补播必然失败：续播 cookie 让重载后 seek 回结尾，一开就 ended | 2026-11-29 | devlog `2026-11-29-04`，`test_gxks_resume_cookie.py` 7 条 |
 | G-38 | 做练习不拿账号锁 → 同账号「看视频+做练习」能双开抢浏览器 | 2026-11-29 | devlog `2026-11-29-04`，`test_gxks_account_lock.py` 6 + `test_gxks_work_button_guard.py` 4 |
 | G-39 | 补播只 1 次/5 分钟不够 + 无效时白等 240 秒 | 2026-11-29 | devlog `2026-11-29-05`，`test_gxks_replay_policy.py` 7 条 |
@@ -124,11 +125,9 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 | G-30 | 交卷后抓判分页失败只能重做 → 新增兜底补抓（成绩分析拿 Clerk_Kscj_Id） | 2026-11-28 | devlog `2026-11-28-04`，`test_gxks_rescue_parse.py` 7 条 |
 | G-31 | AI 答完不复核 → 新增二次验证（换角色独立校对，题库命中的题不验） | 2026-11-28 | devlog `2026-11-28-05`，`test_gxks_double_check.py` 5 条 |
 | G-32 | 二次验证结果没传到面板（plan 算了但 items 丢了） | 2026-11-28 | devlog `2026-11-28-06` |
-| G-33 | 判断题在早期选项数校验就炸（1.8 实抓失败） | 2026-11-28 | devlog `2026-11-28-07`，+2 条测试 |
 
 ---
 
 ## 三、已归档
 
-见 [`docs/BACKLOG-archive-index.md`](BACKLOG-archive-index.md)
-（一行一条，可直接 grep 编号或关键词）。
+见 [`docs/BACKLOG-archive-index.md`](BACKLOG-archive-index.md)。

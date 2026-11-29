@@ -418,6 +418,9 @@ class GxksDriver:
         self.page_timeout_ms = page_timeout_ms
         self._reloads = 0
         self._last_reload: float | None = None
+        #: 最近一次采样到的视频总长（秒）。`clear_resume_cookie_if_at_end`
+        #: 在「播放帧还没打开」时用它判断续播点是否已在结尾。
+        self._last_duration: int | None = None
 
     # ---------------------------------------------------------- 帧定位
 
@@ -828,7 +831,23 @@ class GxksDriver:
     # ---------------------------------------------------------- 进入节
 
     def open_section(self, section_id: str | int) -> bool:
-        """在列表里点「开始学习」（等价于 `showframe('名', ID)`），并等播放帧就绪。"""
+        """在列表里点「开始学习」（等价于 `showframe('名', ID)`），并等播放帧就绪。
+
+        ## ⚠ 开节前先处理「续播点在结尾」（2026-11-29 用户实拍，方案 A）
+
+        用户：「播放器开始就是暂停的，没有实际在播放」。探针实测：
+
+            t=3715 d=3715  paused=true  ended=true  m_time=1  readyState=4
+
+        视频**一打开就在结尾** → 立刻 ended → 画面不动、学时不动。
+
+        根因：上次播到 3715（结尾）但学时只记 32/52，续播 cookie 记着 3715，
+        进页时 `myload()` seek 回去。
+
+        **只在「已到结尾」时清**（`clear_resume_cookie_if_at_end`）：
+        正常续播（学到一半、断了）仍然有效，不会每节都从头重播。
+        """
+        self.clear_resume_cookie_if_at_end(section_id)
         frame = self.list_frame()
         if frame is None:
             return False
@@ -857,7 +876,14 @@ class GxksDriver:
         if frame is None:
             return {}
         try:
-            return frame.evaluate(_PROBE_JS)
+            sample = frame.evaluate(_PROBE_JS)
+            # 记住最近一次的视频总长（2026-11-29）：`clear_resume_cookie_if_at_end`
+            # 要判断「续播点是不是已经到结尾」，但那时播放帧还没打开、读不到 duration。
+            # 用上一次采样到的值兜底（同一节重复学时段长不变，够用）。
+            d = (sample or {}).get("d")
+            if isinstance(d, int) and d > 0:
+                self._last_duration = d
+            return sample
         except Exception:                                  # noqa: BLE001  帧正在重建时会抛
             return {}
 
@@ -946,6 +972,66 @@ class GxksDriver:
         self._last_reload = time.monotonic()
         self.page.wait_for_timeout(5000)
         return self.player_frame() is not None
+
+    def resume_point(self, section_id: str | int) -> int | None:
+        """读这一节的续播点（cookie 值 = 上次播放位置，单位秒）。
+
+        没这条 cookie / 值不是数字 → None。
+        只读，不改任何东西。
+        """
+        name = str(section_id or "").strip()
+        if not name:
+            return None
+        try:
+            for c in self.page.context.cookies():
+                if c.get("name") == name:
+                    v = str(c.get("value") or "").strip()
+                    return int(float(v)) if v else None
+        except Exception:                                  # noqa: BLE001
+            pass
+        return None
+
+    def clear_resume_cookie_if_at_end(self, section_id: str | int) -> bool:
+        """**续播点已经到视频结尾**时，清掉它 —— 否则重开这节会立刻 ended。
+
+        ## 为什么需要（2026-11-29 19:41 用户实拍）
+
+        「播放器开始就是暂停的，没有实际在播放」。探针实测：
+
+            t=3715 d=3715  paused=true  ended=true
+            m_time=1  playFlag=false  readyState=4
+
+        视频**一打开就在结尾** → 立刻 ended → 画面不动、学时不动。
+
+        根因还是续播 cookie：上次播到 3715（结尾），cookie 记着，
+        进页时 `myload()` seek 回去 → 一开就 ended。
+
+        ## 为什么不能「每次都清」
+
+        正常续播是**有用的**：一节 62 分钟，昨天学了 30 分钟，今天应该从 30 分继续。
+        无脑清 cookie 会让每节都从 0 重播 —— 白耗几十分钟。
+        所以只在「**已经播完**」时清（`>= duration - END_TOLERANCE`）。
+
+        `duration` 从当前播放帧读不到（还没打开），改用 `self._last_duration`
+        （上一次采样记住的），读不到就退回一个保守阈值。
+        """
+        point = self.resume_point(section_id)
+        if point is None:
+            return False
+        dur = getattr(self, "_last_duration", None)
+        if dur is None:
+            # 还没采样过（刚启动）：不知道总长，用保守判断——
+            # 位置 > 1 小时基本只可能是「播到结尾」的长视频。
+            at_end = point >= 3600
+        else:
+            at_end = point >= max(0, int(dur) - 10)     # 结尾 10 秒内算「已播完」
+        if at_end:
+            ok = self.clear_resume_cookie(section_id)
+            if ok:
+                print(f"      续播点在结尾（{point}s / 总长 {dur or '未知'}s）"
+                      f"→ 已清 cookie，本节从头播")
+            return ok
+        return False
 
     def clear_resume_cookie(self, section_id: str | int) -> bool:
         """清掉**这一节**的续播点 cookie。补播前必须先调，否则会跳回结尾。
