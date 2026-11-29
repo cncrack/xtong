@@ -4,10 +4,28 @@
 
 ## 会话开始前必读
 
+**0. 跑一次机械自检**（2026-11-30 加）：
+
+```powershell
+.venv\Scripts\python.exe scripts/preflight.py
+# 要改某文件前，查它的历史坑：
+.venv\Scripts\python.exe scripts/preflight.py --files <文件>
+# 同类点审计：查关键词的全部出现位置
+.venv\Scripts\python.exe scripts/preflight.py --grep <关键词>
+```
+
+它查：工作区是否干净、最近 devlog、BACKLOG 体量、AGENTS 是否膨胀、
+要改文件的历史提交、关键词在代码里的所有出现。
+**输出贴进回复**，用户能核对——不要只写"✅ 查过了"。
+
+⚠ 它**查不到**的部分要自己做：四问评估、改完补测试。
+脚本末尾会把这句打印出来。
+
 1. `docs/PLAN.md` — 总体方案（当前唯一事实来源）
 2. `docs/devlog/` 下**最近 2~3 篇**会话记录 — 了解最新进展与遗留问题
 3. `docs/PLAN.md` §9 的"需求确认记录"中如仍有"剩余待定"未决，先与用户确认并更新方案再开发
-4. **进门对齐**：动第一个文件前先 `git status`——若有未提交改动，说明上一条会话未完成收尾，先对照最新 devlog 弄清来源再继续，避免基于过时认知覆盖他人成果
+4. **进门对齐**：动第一个文件前 `git status` 必须干净——若有不干净，
+   说明上一条会话未完成收尾，先对照最新 devlog 弄清来源再继续
 
 ## 会话结束前必须做
 

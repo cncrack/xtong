@@ -115,6 +115,7 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 
 | 编号 | 问题一句话 | 修复日期 | 证据 |
 |---|---|---|---|
+| G-44 | 约定靠自觉 → 每次都要用户提醒才遵守 | 2026-11-30 | devlog `2026-11-30-03`，`scripts/preflight.py` + `test_preflight_and_conventions.py` 12 条 |
 | G-43 | 节列表整块空白（`secTableHtml` 引用 `state` 但它只是 `load()` 局部变量，全局叫 `STATE`）| 2026-11-30 | devlog `2026-11-30-02`，`test_gxks_frontend_scope.py` 4 条（**已做反向验证**：去掉参数则测试失败）|
 | G-41 | 选 test 却启动林鑫阳（勾选≠选中，`browserLabel` 用 `LABEL`）| 2026-11-30 | devlog `2026-11-30-01`，`test_gxks_browser_label_selection.py` 5 条 |
 | G-42 | 视频 loading 卡死时干等（白等 5 分钟后播放帧消失）| 2026-11-30 | devlog `2026-11-30-01`，`test_gxks_loading_timeout.py` 8 条 |
@@ -124,10 +125,6 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 | G-39 | 补播只 1 次/5 分钟不够 + 无效时白等 240 秒 | 2026-11-29 | devlog `2026-11-29-05`，`test_gxks_replay_policy.py` 7 条 |
 | G-5 | 作业/AI 回填整条链路从未实跑 | 2026-11-27 | ✅ 已实跑：25 份 work 日志，全链路（建卷→读题→点选→回读→交卷→入库）跑通 |
 | G-6 | 题型只放行单选（13 种里 1 种） | 2026-11-28 | ✅ 已放开判断题：`allowed_types = "2,4"`，`TYPE_SPECS` 规格表；devlog `2026-11-28-01` |
-| G-7 | 题库几乎是空的（2 卷 / 6 题） | 2026-11-29 | ✅ **14 卷 / 36 题 / 42 答案**，全部平台官方答案；题库命中已验证（1.6 三次：0→0→3） |
-| G-30 | 交卷后抓判分页失败只能重做 → 新增兜底补抓（成绩分析拿 Clerk_Kscj_Id） | 2026-11-28 | devlog `2026-11-28-04`，`test_gxks_rescue_parse.py` 7 条 |
-| G-31 | AI 答完不复核 → 新增二次验证（换角色独立校对，题库命中的题不验） | 2026-11-28 | devlog `2026-11-28-05`，`test_gxks_double_check.py` 5 条 |
-| G-32 | 二次验证结果没传到面板（plan 算了但 items 丢了） | 2026-11-28 | devlog `2026-11-28-06` |
 
 ---
 
