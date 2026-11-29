@@ -131,6 +131,26 @@ MAX_REPLAYS_PER_SECTION = 3
 #      真无效时根本走不到第 2 次 —— 这个总闸只是**最后一道保险**。
 # 所以即使放宽到 36 分钟，最坏情况受 ② 保护，不会像 1305 那样原地打转。
 ENDED_SETTLE_SECONDS = 240        # `ended` 后兜底等待期：fresh 回读仍差时再等一会儿（1.8 实测通常是 0s）
+#: `loading` 状态持续多久就主动重载播放页（2026-11-30 加）。
+#:
+#: ## 为什么需要（2026-11-29 23:56 实拍，白等 5 分钟）
+#:
+#: 日志时间线：
+#:   23:56:32  rebuild                    ← 媒体重建
+#:   23:56:32  tick 视频 0s · 页面计时 0 秒 ← 重建后归零
+#:   23:57:02  loading  ← 之后**连续 9 次 loading**，位置卡在 2592 不动
+#:   00:01:10  unknown                    ← 播放帧彻底消失
+#:
+#: `plan_action("loading")` 原来返回 `wait`（干等，本意是「还没加载完，别急」）。
+#: 但**加载失败时它也一直等** —— 白等 5 分钟，最后播放帧没了。
+#:
+#: 现在：`loading` 连续超过这个秒数就主动重载（与 `rebuild`/`stalled`
+#: 共用同一套「重载 + 冷却 + 次数上限」，不会变成重载风暴）。
+#:
+#: 为什么定 90 秒：正常从 loading 到有画面实测 10~30 秒；
+#: 给 3 倍余量足够容错，又不至于等太久。
+LOADING_TIMEOUT_SECONDS = 90
+
 #: 补播窗口（秒）——**保持 300 不变**（2026-11-29 方案 A 拍板）。
 #:
 #: 我一度想放到 600（以为"差得多就要盯久点"），但和总闸约束冲突：
@@ -209,16 +229,29 @@ def classify(sample: dict[str, Any] | None, prev: dict[str, Any] | None = None,
 
 
 def plan_action(state: str, *, reloads: int = 0,
-                seconds_since_reload: float | None = None) -> str:
+                seconds_since_reload: float | None = None,
+                loading_seconds: float | None = None) -> str:
     """状态 → 动作：`none|play|foreground|reload|wait|escalate`。
 
     `ended` 给 `escalate`：站点在 `ended` 只 `stopLoop()` 停表、**不会跳下一节**，
     也不该由驱动层擅自重播（会多起一条计时链）。
+
+    `loading_seconds`：当前已经连续 loading 多久（2026-11-30 加）。
+    超过 `LOADING_TIMEOUT_SECONDS` 就重载 —— **加载失败时干等会白浪费**，
+    见该常量的 docstring（2026-11-29 半夜白等 5 分钟后播放帧消失）。
     """
     if state == "ok":
         return "none"
     if state == "loading":
-        return "wait"
+        # 还在正常加载范围内：等。
+        if loading_seconds is None or loading_seconds < LOADING_TIMEOUT_SECONDS:
+            return "wait"
+        # 加载超时 —— 与 rebuild/stalled 同一套恢复策略（重载 + 冷却 + 上限）
+        if reloads >= MAX_RECOVERIES_PER_SECTION:
+            return "escalate"
+        if seconds_since_reload is not None and seconds_since_reload < RELOAD_COOLDOWN_SECONDS:
+            return "wait"
+        return "reload"
     if state == "paused":
         return "play"
     if state == "hidden":
@@ -1190,6 +1223,11 @@ class GxksDriver:
         # ⚠ 必须在这里初始化：fresh 回读块在补播块**之前**也可能走到，
         #   不预置会 UnboundLocalError。
         replay_before: int | None = None
+        # 连续 loading 的起点（2026-11-30）：用来算「加载多久了」。
+        # 一旦离开 loading 就清空，下次重新计时。
+        # 背景：2026-11-29 23:56 媒体重建后连续 9 次 loading、位置卡住 5 分钟，
+        # 最后播放帧消失 —— 原来 plan_action("loading") 只会干等。
+        loading_since: float | None = None
 
         def emit(kind: str, **extra: Any) -> None:
             if on_event:
@@ -1230,7 +1268,19 @@ class GxksDriver:
             sample = self.sample_player()
             state = classify(sample, prev, now - prev_at)
             since_reload = None if self._last_reload is None else now - self._last_reload
-            action = plan_action(state, reloads=self._reloads, seconds_since_reload=since_reload)
+            # loading 持续时长（2026-11-30）：进入 loading 记起点，离开就清。
+            if state == "loading":
+                if loading_since is None:
+                    loading_since = now
+                loading_seconds = now - loading_since
+            else:
+                if loading_since is not None:
+                    # 离开 loading（恢复播放 / 变成 rebuild 等）→ 重置计时
+                    loading_since = None
+                loading_seconds = None
+            action = plan_action(state, reloads=self._reloads,
+                                 seconds_since_reload=since_reload,
+                                 loading_seconds=loading_seconds)
             emit(state, action=action, t=sample.get("t"), d=sample.get("d"))
 
             if state == "rebuild":

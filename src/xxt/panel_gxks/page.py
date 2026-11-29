@@ -1734,6 +1734,22 @@ function hoverAcctSide(label) {
 // **「看着 B 的浏览器，点下去停的是 A 的浏览器」** —— 操作错账号。
 // 五个按钮（停止 / 启动并登录 / 检查 / 恢复登录 / 重新登录）全部受影响。
 function browserLabel() {
+  // ⚠ 2026-11-30 用户实拍：「我选择的是 TEST 账号，点击登录，
+  //   怎么是把第一个账号林鑫阳登陆呢」。
+  //
+  // 根因：面板里有**两套「选择」**，用户以为是同一个东西：
+  //   · 勾选（复选框，`SEL`）      → 只喂给**批量**操作
+  //   · 当前选中（点账号行，`LABEL`）→ 单账号按钮（启动浏览器/检查/恢复…）用它
+  // 用户在表格里勾了 `test`，但没点账号行，`LABEL` 还是 `default`
+  // → 点「启动并登录」启动的是 9222（default），不是 9233（test）。
+  // 操作记录实证：`2026-11-30 00:14:28 | default | browser-start | 端口 9222`。
+  //
+  // 修：**勾选了恰好 1 个账号时，优先用它** —— 这符合"我选了谁就操作谁"的直觉。
+  // 勾 0 个 → 退回 `HOVER_LABEL || LABEL`（原行为，悬停预览仍正确）。
+  // 勾 ≥2 个 → 也走原行为：多账号该走批量按钮，单账号按钮不该擅自挑一个。
+  if (typeof SEL !== "undefined" && SEL && SEL.size === 1) {
+    return [...SEL][0];
+  }
   return HOVER_LABEL || LABEL;
 }
 
@@ -2450,9 +2466,32 @@ function renderBrowser(state, browser, label) {
         (skippedCount ? skippedCount + " 个已在运行（会跳过）、" : "") +
         deadCount + " 个需要启动 Chrome（各自注入登录态）";
     } else {
-      startBtn.textContent = "启动并登录";
-      startBtn.title = "用本账号的端口与 profile 目录拉起 Chrome，" +
-        "并自动注入登录态快照（一键可用）。勾选 2 个以上账号时这里会自动变成批量";
+      // ⚠ 2026-11-30 方案 B：单账号时**按钮上直接写清账号名与端口**。
+      //
+      // 用户实拍：「我选择的是 TEST 账号，点击登录，怎么是把第一个账号林鑫阳登陆呢」。
+      // 根因见 `browserLabel()` 的注释（勾选 ≠ 选中）。修了那处之后，
+      // 这里再把「到底操作谁」写在按钮上，避免任何歧义：
+      //   原来是「启动并登录」→ 看不出是哪个账号
+      //   现在「启动 test（9233）」→ 一眼确认
+      //
+      // 只在**勾选了 1 个账号**时带名字（此时 browserLabel() 会返回它）；
+      // 其它情况保持原文案，避免按钮过长（2026-11-06 定过批量行不能换行）。
+      const oneSel = SEL.size === 1 ? [...SEL][0] : "";
+      const onePort = (oneSel
+        ? ((selCards[0] || {}).port || "")
+        : (b.port || ""));
+      const oneName = oneSel || who || "";
+      if (oneName) {
+        startBtn.textContent = "启动 " + oneName;
+        startBtn.title = "将为账号「" + oneName + "」拉起 Chrome（端口 " +
+          (onePort || "?") + "），并自动注入登录态快照。" +
+          (oneSel ? "（来自表格里的勾选）" : "");
+      } else {
+        startBtn.textContent = "启动并登录";
+      }
+      startBtn.title = startBtn.title || (
+        "用本账号的端口与 profile 目录拉起 Chrome，" +
+        "并自动注入登录态快照（一键可用）。勾选 2 个以上账号时这里会自动变成批量");
     }
   }
   el("btn-bstop").disabled = !b.started_by_panel;
