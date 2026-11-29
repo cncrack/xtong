@@ -36,9 +36,16 @@ class TestSectionOrdering(unittest.TestCase):
         self.assertNotIn('b.state === "learning") - (a.state === "learning")', body)
 
     def test_both_blocks_use_ordered_rows(self):
+        """两个分区都要用**排好序**的行，并且显式把 state 传进去。
+
+        ⚠ 2026-11-30：`secTableHtml` 签名从 `(rows, withState)` 改成
+        `(rows, withState, state)` —— 原来函数体里引用 `state` 但没这个参数，
+        而 `state` 只是 `load()` 的局部变量（全局叫 `STATE`），
+        一执行就 `ReferenceError`，节列表整块渲染失败（用户实拍「列表为空」）。
+        """
         body = PAGE.split("function renderSections(", 1)[1].split("\nfunction ", 1)[0]
-        self.assertIn("secTableHtml(todoRows, true)", body)
-        self.assertIn("secTableHtml(doneRowsOrdered, false)", body)
+        self.assertIn("secTableHtml(todoRows, true, state)", body)
+        self.assertIn("secTableHtml(doneRowsOrdered, false, state)", body)
 
 
 class TestSectionsCacheIdxIsPerPage(unittest.TestCase):

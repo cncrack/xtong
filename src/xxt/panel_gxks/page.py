@@ -2916,7 +2916,20 @@ function secRowClass(row) {
 }
 
 // 一个分区内的表；已完成区不再重复"状态"列，也不给"学这节"
-function secTableHtml(rows, withState) {
+function secTableHtml(rows, withState, state) {
+  // ⚠ 2026-11-30 修：`state` 必须**显式传参**，不能靠作用域。
+  //
+  // 原来签名只有 `(rows, withState)`，但 2026-11-29 我加「看视频时禁用做练习」
+  // 时在函数体里写了 `state.label` / `state.jobs` —— 而页面里 `state` 是
+  // `load()` 的**局部变量**（`const state = await r.json()`），
+  // 全局那个叫 `STATE`（大写）。
+  // ⇒ `secTableHtml` 一执行就 `ReferenceError: state is not defined`
+  // ⇒ 整个节列表渲染失败，用户看到「学习进度列表为空」（2026-11-30 实拍）。
+  //
+  // 为什么选显式传参而不是改用全局 `STATE`：
+  //   ① 作用域清晰，不会再出现「同名不同域」的混淆；
+  //   ② 函数可独立测试（不用先摆好全局）；
+  //   ③ 以后要更多状态时加参数即可，不会散落成隐式依赖。
   const cols = withState ? 5 : 4;
   const multi = new Set(rows.map(r => r.category || "")).size > 1;
   let lastCat = null;
@@ -3107,14 +3120,14 @@ function renderSections(state) {
     // 正在学哪一节也写进标题（2026-11-08 用户要求），折叠时也看得到
     (learningRow ? " · 正在学第 " + learningNo + " 节" : "") +
     "</span></summary><div class=\"body\">" +
-    (todoRows.length ? secTableHtml(todoRows, true) : todoEmptyMsg) +
+    (todoRows.length ? secTableHtml(todoRows, true, state) : todoEmptyMsg) +
     "</div></details>";
   html += '<details class="blk" data-blk="done"' +
     (SEC_OPEN.done ? " open" : "") + "><summary>已完成" +
     '<span class="sum">' + doneRows.length + " 节 · " +
     doneRows.reduce((a, r) => a + numv(r.required_minutes), 0) +
     ' 分钟</span></summary><div class="body">' +
-    (doneRows.length ? secTableHtml(doneRowsOrdered, false)
+    (doneRows.length ? secTableHtml(doneRowsOrdered, false, state)
       : '<div class="empty">还没有学完的节。</div>') +
     "</div></details>";
   html += "</div>";
