@@ -99,7 +99,15 @@ def report_stale_threshold(intervals: list[float], *,
     return float(min(NO_REPORT_MAX_SECONDS,
                      max(NO_REPORT_MIN_SECONDS, threshold)))
 OVERRUN_MARGIN_MINUTES = 2        # 达标不能“刚刚好”：学时 ≥ 要求 + 本余量 才停（C11）
-MAX_REPLAYS_PER_SECTION = 1         # 视频播完还差学时 → 重播补足，最多补播几次（Q26）
+#: 视频播完还差学时 → 重播补足，最多补播几次（Q26）。
+#:
+#: ⚠ 2026-11-29 用户要求 1 → **3**。
+#: 原值 1 的依据是 C11 场景（补最后丢的 1~2 分钟），那种情况补 1 次确实够。
+#: 但 2026-11-29 遇到节 1319：视频 62 分钟、要求 52、平台只记 10 —— 差 42 分钟，
+#: 补 1 次远远不够。用户拍板放宽到 3。
+#: **但不会白播**：每次补播后比对「补播前后 done_minutes」，**涨 0 立刻停**
+#: （见 `replay_gain` 逻辑），只有真在涨才继续补。
+MAX_REPLAYS_PER_SECTION = 3
 
 # **`ended` 状态的累计总时长上限**（2026-11-04 加的防死循环闸）。
 #
@@ -107,13 +115,40 @@ MAX_REPLAYS_PER_SECTION = 1         # 视频播完还差学时 → 重播补足�
 # 流程，但 `ended_at` 被反复归零 → 等待期永远重来 → 日志每 70 秒刷一遍 `progress`+`ended`，
 # **永不退出**（用户以为「又停了」，其实是原地打转）。
 #
-# 为什么定 660 秒：一次完整的「等 240s + 补播一个窗口（REPLAY_WINDOW_SECONDS）」
-# 大约 240 + 300 = 540 秒；再留一次回读与抖动的余量 → 660 秒。
-# 超过就认命：视频确实没东西可播、平台也确实不记账 → 交给上层切下一节
-# （上层对 `result != "done"` 的处理是「本节非正常收场 → 停」，比死循环好）。
-ENDED_TOTAL_MAX_SECONDS = 660.0
+# ## 这个上限怎么算（2026-11-29 改）
+#
+# 原值 660 = 240（等待期）+ 300（一个补播窗口）+ 余量，对应「只补 1 次」。
+# 现在补播上限放到 3 次、窗口放到 600 秒，**必须一起重算**，否则
+#   `test_constant_exists_and_reasonable` 会失败 —— 它是故意这么设计的：
+#   总闸 ≤ 等待期+窗口 时，第 2/3 次补播永远等不到，等于白改。
+#
+# 新值 = 1 次等待期 + 3 个补播窗口 + 余量
+#      = 240 + 3×600 + 120 = 2160 秒（36 分钟）
+#
+# **为什么这样做不会退回死循环**（1305 那次是 2026-11-04 的教训）：
+#   ① 补播次数有硬上限（`MAX_REPLAYS_PER_SECTION=3`），最多 3 次；
+#   ② 2026-11-29 新增「补播后学时涨 0 立刻停」（`replay_no_gain`），
+#      真无效时根本走不到第 2 次 —— 这个总闸只是**最后一道保险**。
+# 所以即使放宽到 36 分钟，最坏情况受 ② 保护，不会像 1305 那样原地打转。
 ENDED_SETTLE_SECONDS = 240        # `ended` 后兜底等待期：fresh 回读仍差时再等一会儿（1.8 实测通常是 0s）
-REPLAY_WINDOW_SECONDS = 300       # 补播只盯 5 分钟：够了立刻收工，不再白播整段
+#: 补播窗口（秒）——**保持 300 不变**（2026-11-29 方案 A 拍板）。
+#:
+#: 我一度想放到 600（以为"差得多就要盯久点"），但和总闸约束冲突：
+#:   `test_constant_exists_and_reasonable` 同时要求
+#:     ① 总闸 > 等待期 + 一个窗口   （否则补播还没跑完就被砍）
+#:     ② 总闸 < 1800               （单节不该被无限拖住）
+#:   窗口 600 + 次数 3 → 总闸要 2160，**破了 ②**。
+#:
+#: 改用方案 A：**靠次数补，不靠拉长窗口**。一节课播完后再看 5 分钟，
+#: 足够判断「学时到底有没有在涨」；3 次 × 5 分钟 = 15 分钟观察期。
+REPLAY_WINDOW_SECONDS = 300
+
+#: `ended` 累计总时长上限 —— **必须 > 等待期 + 一个补播窗口**，
+#: 否则第 2/3 次补播永远等不到（`test_constant_exists_and_reasonable` 锁这个）。
+#: 按公式：240 + 3×300 + 120 余量 = 1260 秒（21 分钟），**在半小时内** ✅
+ENDED_TOTAL_MAX_SECONDS = float(
+    ENDED_SETTLE_SECONDS + MAX_REPLAYS_PER_SECTION * REPLAY_WINDOW_SECONDS + 120
+)
 
 # 浏览器侧采样脚本：只读 DOM，不做任何操作
 _PROBE_JS = """() => {
@@ -1064,6 +1099,11 @@ class GxksDriver:
         last_row: dict[str, Any] | None = None
         # 上一次回读的 row（只给 `no_report` 判「学时有没有涨」用）
         prev_row_for_evidence: dict[str, Any] | None = None
+        # 补播前的学时（2026-11-29）：补播后第一次 fresh 回读与它比，
+        # 涨 0 就判定补播无效、立刻停（用户要求「1 次没涨就要查原因」）。
+        # ⚠ 必须在这里初始化：fresh 回读块在补播块**之前**也可能走到，
+        #   不预置会 UnboundLocalError。
+        replay_before: int | None = None
 
         def emit(kind: str, **extra: Any) -> None:
             if on_event:
@@ -1150,6 +1190,22 @@ class GxksDriver:
                         if fresh is not None:
                             last_row = fresh
                             emit("progress", status=section_status(last_row), row=last_row, fresh=True)
+                            # ⚠ 2026-11-29：补播后第一次 fresh 回读就比一次学时。
+                            # 涨 0 = 补播无效（没真的从 0 播 / 平台没记账）→ 立刻停，
+                            # 不要白等 240 秒、更不要白补第 2/3 次。
+                            if replay_before is not None and replays > 0:
+                                now_done = last_row.get("done_minutes")
+                                if isinstance(now_done, int) and now_done <= replay_before:
+                                    emit("replay_ineffective", before=replay_before,
+                                         after=now_done, replay=replays)
+                                    return {"result": "escalate",
+                                            "seconds": now - started,
+                                            "reloads": self._reloads,
+                                            "rebuilds": rebuilds,
+                                            "last_row": last_row,
+                                            "reason": "replay_no_gain",
+                                            "replays": replays}
+                                replay_before = None        # 涨了，后续不再重复比
                             if meets_required(last_row):
                                 emit("ended_reached", row=last_row, settled=round(now - ended_at))
                                 return {"result": "done", "seconds": now - started,
@@ -1161,8 +1217,16 @@ class GxksDriver:
                     # 等过了仍不够（1.7 的 19/20 真差）：重播补上（Q12 证明是增量记账），
                     # 在补播窗口内一旦达标立即收工。
                     if should_replay(last_row, replays, max_replays):
+                        # ⚠ 2026-11-29 用户要求「补播的如果是 1 次没涨就要查原因，
+                        #   为什么要连续 2 次没涨才停」—— 采纳：**1 次没涨立刻停**。
+                        #
+                        # 判据：补播前记下 done_minutes，下一次 fresh 回读比一次；
+                        # `after <= before` 就是补播无效（视频没真的从 0 播，或平台没记账），
+                        # 立刻 escalate 并报 `replay_no_gain`，不再白等 240 秒、不再白补第 2/3 次。
+                        replay_before = (last_row or {}).get("done_minutes")
                         replays += 1
-                        emit("replay_short", row=last_row, replay=replays, limit=max_replays)
+                        emit("replay_short", row=last_row, replay=replays,
+                             limit=max_replays, before=replay_before)
                         # ⚠ 2026-11-29 诊断（用户要求「加日志诊断，你查看」）：
                         # 补播前后各抓一次播放器细节，定位「为什么补播后位置不归零」。
                         # 纯只读，不动播放。

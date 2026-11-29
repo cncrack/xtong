@@ -199,7 +199,10 @@ def test_should_replay_only_when_short_and_budget_left():
     """
     short = {"done_minutes": 19, "required_minutes": 20}
     assert driver.should_replay(short, 0) is True
-    assert driver.should_replay(short, 1) is False             # 默认只补一次
+    # ⚠ 2026-11-29：上限从 1 改成 3（节 1319 差 42 分钟，补 1 次不够）。
+    # 但新增了「补播后涨 0 立刻停」，所以放宽不会白播。
+    assert driver.should_replay(short, 2) is True              # 第 3 次还可以
+    assert driver.should_replay(short, 3) is False             # 满 3 次不再补
     assert driver.should_replay(short, 0, max_replays=0) is False   # 显式关掉
 
     assert driver.should_replay({"done_minutes": 20, "required_minutes": 20}, 0) is False

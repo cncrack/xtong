@@ -40,7 +40,7 @@ from xxt.adapters.gxks import selectors
 
 CDP = "http://127.0.0.1:9222"
 LOUD_KINDS = {"give_up", "progress", "rebuild", "hidden", "no_report", "margin_reached",
-              "probe",
+              "probe", "replay_ineffective",
               "session_lost", "report_bad", "ended_reached",
               "replay_short", "replay_filled", "replay_failed", "ended_short",
               "tick"}
@@ -75,6 +75,11 @@ def make_printer(log_path: Path):
             if kind == "progress" and ev.get("row"):
                 r = ev["row"]
                 extra = f" {r.get('done_minutes')}/{r.get('required_minutes')} {r.get('state')}"
+            elif kind == "replay_ineffective":
+                # 2026-11-29：补播后学时一点没涨 → 立刻停（用户要求「1 次没涨就要查原因」）。
+                extra = (f" 补播前 {ev.get('before')} 分 → 补播后 {ev.get('after')} 分"
+                         f"（涨 0）→ 补播无效，停止。"
+                         f"可能原因：视频没真从 0 播 / 平台没记账 / 需要人工看")
             elif kind == "probe":
                 # 播放器诊断（2026-11-29 加）：补播前后各抓一次，定位
                 # 「补播后位置不归零 → 一开就 ended → 学时补不上」。
