@@ -40,6 +40,7 @@ from xxt.adapters.gxks import selectors
 
 CDP = "http://127.0.0.1:9222"
 LOUD_KINDS = {"give_up", "progress", "rebuild", "hidden", "no_report", "margin_reached",
+              "probe",
               "session_lost", "report_bad", "ended_reached",
               "replay_short", "replay_filled", "replay_failed", "ended_short",
               "tick"}
@@ -74,6 +75,20 @@ def make_printer(log_path: Path):
             if kind == "progress" and ev.get("row"):
                 r = ev["row"]
                 extra = f" {r.get('done_minutes')}/{r.get('required_minutes')} {r.get('state')}"
+            elif kind == "probe":
+                # 播放器诊断（2026-11-29 加）：补播前后各抓一次，定位
+                # 「补播后位置不归零 → 一开就 ended → 学时补不上」。
+                d = (ev.get("detail") or {})
+                v = d.get("video") or {}
+                if v:
+                    extra = (f" [{ev.get('stage')}] 位置={v.get('t')}/{v.get('d')}s"
+                             f" paused={v.get('paused')} ended={v.get('ended')}"
+                             f" ready={v.get('readyState')} net={v.get('networkState')}"
+                             f" seekEnd={v.get('seekableEnd')}"
+                             f" err={v.get('err')} m_time={d.get('m_time')}")
+                else:
+                    extra = (f" [{ev.get('stage')}] 无 video 元素"
+                             f"（帧={d.get('frame')} m_time={d.get('m_time')}）")
             elif kind == "no_report":
                 # ⚠ 2026-11-28：原来这里写死「学时没在入账」——**是错的**。
                 # 实测上报间隔 1分43秒~2分13秒，攒到 5 分钟才提示；而同期

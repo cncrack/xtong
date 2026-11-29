@@ -547,6 +547,49 @@ def main() -> int:
         return EXIT_OK
     port = args.port or gaccounts.resolve_port(
         label, fallback=int(gxks_cfg.get("port_base", gaccounts.DEFAULT_PORT)))
+
+    # ---- 账号会话锁（2026-11-29 补，用户指出「一个账号不能同时看视频 + 做练习」）----
+    #
+    # ## 为什么之前没有、现在必须有
+    #
+    # `run_gxks.py`（看视频）从 2026-11-07 就拿了 `locks`；
+    # **`gxks_work.py`（做练习）一直没拿** —— 于是「同账号看视频 + 做练习」能双开：
+    #
+    #     看视频任务（占着 9222 浏览器）
+    #       + 做练习任务（也要用 9222）
+    #         ↓ 两个 Playwright 同时操作同一个 Chrome
+    #         ↓ 播放被冲掉、页面被导航、面板事件循环阻塞
+    #
+    # 这违反 `PLAN-GXKS` §7.3 硬约束第 1 条「账号级会话锁：一账号一进程一会话」，
+    # 而 `locks.py` 的 docstring 也写着「同账号两路心跳是最强的机器指纹」。
+    # devlog `2026-11-06-05` 甚至已经假设「练习被账号锁挡住」—— 实际并没有。
+    #
+    # ## 为什么不影响「不同账号并行」
+    #
+    # 锁的键是**账号 label**（`data/run/gxks_<label>.json`），
+    # 所以 test 看视频 + default 做练习**照常允许**（用户 2026-11-29 确认过）。
+    #
+    # ## 为什么放在打开浏览器之前
+    #
+    # 双开时不该先去访问一次平台（最小访问原则）。与 `run_gxks.py` 同位置。
+    from xxt.adapters.gxks import locks as glocks
+
+    held_by = glocks.holder(settings.data_dir, label)
+    if held_by is not None:
+        print(f"[SKIP] 账号 {label} 已有任务在跑（{glocks.describe(held_by)}）→ 不重复开做练习")
+        print("       同账号不能同时看视频 + 做练习（会两个进程抢同一个浏览器）。")
+        print("       等那个任务结束，或先在面板点「停止」。")
+        return EXIT_FAIL
+    _locked, _holder = glocks.acquire(settings.data_dir, label)
+    if not _locked:                                        # 防竞态
+        print(f"[SKIP] 账号 {label} 的会话锁被抢（{glocks.describe(_holder or {})}）→ 不重复开")
+        return EXIT_FAIL
+    # 收尾一律清锁：本函数有多处 return，逐个补 release 必漏；
+    # atexit 在解释器正常退出时执行，正好对上「本进程不再跑就该释放」。
+    import atexit
+
+    atexit.register(glocks.release, settings.data_dir, label)
+
     started = time.monotonic()
 
     db = open_question_bank(settings.data_dir / "gxks_questions.db")

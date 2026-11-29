@@ -912,6 +912,106 @@ class GxksDriver:
         self.page.wait_for_timeout(5000)
         return self.player_frame() is not None
 
+    def clear_resume_cookie(self, section_id: str | int) -> bool:
+        """清掉**这一节**的续播点 cookie。补播前必须先调，否则会跳回结尾。
+
+        ## 为什么需要（2026-11-29 查实的根因）
+
+        `docs/gxks/gaoxiaokaoshi.md` §2.10 第 7/16 条实测：
+        **续播点写在浏览器 cookie 里，键名就是节 ID，值 = 当前秒**，
+        `setTimes()` 每秒刷新，有效期 10 天；进页时 `myload()` 首次 play 会读它并
+        `player.seek()`（`_init==0` 只执行一次）。
+
+        于是「补播」= `reload_player()` 重载页面 → 页面立刻 seek 回上次位置（结尾）
+        → 一开就 `ended` → 学时永远补不上。
+
+        历史证据（`gxks-study-test-20261128-210742.log`）：
+            01:23:55  replay_short 第 1/1 次补播
+            01:24:00  tick 视频 3714/3715s · 页面计时 0 秒   ← 位置在结尾、m_time 归零
+
+        ## 为什么只删这一条
+
+        用 `clear_cookies(name=...)` **精准删**，而不是「全量读出→过滤→写回」——
+        后者中间若有并发写入会丢 cookie（**丢登录态 = 整轮白跑**）。
+        Playwright 原生支持按 name 过滤，没必要冒险。
+
+        删不到（cookie 不存在 / context 不支持）一律返回 False，**不抛异常**：
+        补播是补救措施，清 cookie 失败也不该让整节崩掉。
+        """
+        name = str(section_id or "").strip()
+        if not name:
+            return False
+        try:
+            self.page.context.clear_cookies(name=name)
+            return True
+        except Exception:                                  # noqa: BLE001
+            return False
+
+    def replay_from_start(self, section_id: str | int) -> bool:
+        """**从头**补播：先清续播 cookie，再重载播放页。
+
+        与 `reload_player()` 的差别就一行：多清一次 cookie。
+        不加这个的话补播**必然失败**（重载后被 seek 回结尾，5 秒内又 ended）。
+        """
+        self.clear_resume_cookie(section_id)
+        return self.reload_player()
+
+    def probe_player_detail(self) -> dict[str, Any]:
+        """**只读**抓播放器细节，用于诊断「补播后位置没归零」。
+
+        ## 为什么单独加这个方法（2026-11-29 用户要求「加日志诊断，你查看」）
+
+        现象：`5.2 信息化作战平台` 视频 3715 秒（62 分钟），平台只记 10 分钟，
+        要求 52 分钟。补播（`replay_short`）后位置仍在 `3714/3715`（结尾），
+        一开就 `ended`，学时补不上。历史日志还有 `页面计时 0 秒`（`m_time` 归零）。
+
+        要定位就得知道补播**前后**播放器到底什么状态。但`_PROBE_JS` 只取
+        t/d/paused/ended/clock —— **分不清「页面没加载完」和「真的在结尾」**。
+        所以这里补更细的字段：
+
+          readyState   0=HAVE_NOTHING / 1=METADATA / 2=CURRENT / 3=FUTURE / 4=ENOUGH
+          networkState 0=EMPTY / 1=IDLE / 2=LOADING / 3=NO_SOURCE
+          seekableEnd  可跳转区间的末端（判断能不能 seek 到 0）
+          err          MediaError.code（1=ABORTED 2=NETWORK 3=DECODE 4=SRC_NOT_SUPPORTED）
+
+        ⚠ 纯读：只 `document.querySelector` + 读属性，**不 play、不 seek、不改 DOM**。
+        这样它可以在「用户正在学习」的浏览器上安全运行（此前我因写操作卡死过两次）。
+        """
+        frame = self.player_frame()
+        if frame is None:
+            return {"frame": None}
+        try:
+            detail = frame.evaluate("""() => {
+              const v = document.querySelector('video');
+              const out = {
+                n_video: document.querySelectorAll('video').length,
+                frame_url: location.href.slice(0, 100),
+                m_time: (typeof m_time !== 'undefined') ? m_time : null,
+              };
+              if (!v) { out.video = null; return out; }
+              let seekEnd = null;
+              try {
+                if (v.seekable && v.seekable.length) {
+                  seekEnd = Math.round(v.seekable.end(v.seekable.length - 1));
+                }
+              } catch (e) { seekEnd = 'err'; }
+              out.video = {
+                t: isFinite(v.currentTime) ? Math.round(v.currentTime) : null,
+                d: isFinite(v.duration) ? Math.round(v.duration) : null,
+                paused: v.paused,
+                ended: v.ended,
+                readyState: v.readyState,
+                networkState: v.networkState,
+                seekableEnd: seekEnd,
+                err: v.error ? v.error.code : null,
+                src_tail: String(v.currentSrc || v.src || '').slice(-40),
+              };
+              return out;
+            }""")
+            return detail if isinstance(detail, dict) else {"frame": "bad"}
+        except Exception as exc:                           # noqa: BLE001
+            return {"frame": "err", "error": f"{type(exc).__name__}: {str(exc)[:60]}"}
+
     # ---------------------------------------------------------- 守播
 
     def watch(self, section_id: str | int, *, interval: float = 30.0,
@@ -1063,8 +1163,25 @@ class GxksDriver:
                     if should_replay(last_row, replays, max_replays):
                         replays += 1
                         emit("replay_short", row=last_row, replay=replays, limit=max_replays)
-                        if self.reload_player():
+                        # ⚠ 2026-11-29 诊断（用户要求「加日志诊断，你查看」）：
+                        # 补播前后各抓一次播放器细节，定位「为什么补播后位置不归零」。
+                        # 纯只读，不动播放。
+                        emit("probe", stage="before_reload",
+                             detail=self.probe_player_detail())
+                        # ⚠ 2026-11-29 修根因：必须用 `replay_from_start()`
+                        #   （先清续播 cookie 再重载），不能用裸 `reload_player()`。
+                        #   原因见 `clear_resume_cookie()` 的 docstring：
+                        #   续播点存在 cookie 里（键名=节ID），重载后页面会 seek 回结尾
+                        #   → 一开就 ended → 补播必然失败。
+                        if self.replay_from_start(section_id):
+                            # 重载后、play() 前 —— 看新页面是否真的从 0 开始
+                            emit("probe", stage="after_reload",
+                                 detail=self.probe_player_detail())
                             self.play()
+                            # play() 之后 2 秒再抓一次，看是否真的动起来了
+                            self.page.wait_for_timeout(2000)
+                            emit("probe", stage="after_play",
+                                 detail=self.probe_player_detail())
                             prev, prev_at = None, now          # t 归零，不清基线会被判 rebuild
                             last_updates, last_update_at = None, now
                             ended_at = None

@@ -2890,10 +2890,24 @@ function secTableHtml(rows, withState) {
       html += '<tr class="grp"><td colspan="' + cols + '">' + esc(cat) + "</td></tr>";
       lastCat = cat;
     }
+    // ⚠ 2026-11-29 用户指出「一个账号不能同时看视频 + 做练习」：
+    // 后端已加账号锁（gxks_work.py 拿 locks），但**点了才被拒**体验不好。
+    // 这里提前判断：该账号有 study 任务在跑时，把「做练习」置灰并说明原因。
+    // 注意：只是**禁用 + 提示**，真正拦截仍靠后端锁（防绕过）。
+    // ⚠ 判据要用「**这批节属于哪个账号**」。页面里那个全局变量叫 `LABEL`
+    // （L1134 `let LABEL = ""`，是当前选中账号），节列表就是按它加载的。
+    // 用 `typeof` 兜一层：万一将来改名，也不会因为 ReferenceError 整块渲染崩掉。
+    const ownerLabel = (typeof LABEL !== "undefined" && LABEL) ||
+                       (state && state.label) || "";
+    const studying = ((state && state.jobs) || []).some(
+      (j) => j.label === ownerLabel && j.kind === "study" && j.alive);
     const workBtn = row.practice_ready
-      ? '<button onclick="doWork(this)" data-id="' + esc(row.exam_id) +
-        '" data-sec="' + esc(row.platform_chapter_id) + '" data-name="' +
-        esc(row.name) + '">做练习</button>'
+      ? (studying
+          ? '<button disabled title="该账号正在看视频——同账号不能同时看视频 + 做练习' +
+            '（两个进程会抢同一个浏览器）。请先等视频结束或点「停止」。">做练习</button>'
+          : '<button onclick="doWork(this)" data-id="' + esc(row.exam_id) +
+            '" data-sec="' + esc(row.platform_chapter_id) + '" data-name="' +
+            esc(row.name) + '">做练习</button>')
       : "";
     const studyBtn = row.state === "done" ? "" :
       '<button onclick="studyOne(' + esc(row.platform_chapter_id) + ')">学这节</button>';
