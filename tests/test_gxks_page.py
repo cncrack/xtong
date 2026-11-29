@@ -149,12 +149,22 @@ class TestStartBrowserButtonScope(unittest.TestCase):
 
         ⚠ 2026-11-24：文案判定**只在 `renderBrowser` 一处**（不是 `renderBrowserBatch`）。
         原因见下一条测试：两处都写会让按钮闪。
+
+        ⚠ 2026-11-29 用户实拍：「我现在只选择 1 个，先前启动过的那个还是算在内了，
+        重复算了」。原断言锁的是 `"启动 " + picked + " 个"` —— 用**勾选数**显示，
+        把已在运行的也算进去（勾 test 已在跑 + default 没开 → 显示「启动 2 个」，
+        实际只需起 1 个）。现在改用 `deadCount`（勾选里端口没开的数量），
+        并补上「跳过 N 个已运行」。
         """
         seg = PAGE.split("function renderBrowser(state, browser, label)", 1)[1].split(
             "function ", 1)[0]
         self.assertIn("btn-bstart", seg)
         self.assertIn("picked >= 2", seg)
-        self.assertIn('"启动 " + picked + " 个"', seg)
+        # 必须按「端口没开」的数量算，不能用勾选数
+        self.assertIn("deadCount", seg)
+        self.assertIn("skippedCount", seg)
+        self.assertIn('"启动 " + deadCount + " 个"', seg)
+        self.assertIn("跳过 ", seg)
         self.assertIn("启动并登录", seg)
 
     def test_button_label_has_single_source_of_truth(self):

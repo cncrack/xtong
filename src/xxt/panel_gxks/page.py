@@ -1532,14 +1532,24 @@ function renderBatchBar(shown) {
     ? '<button class="mini primary" onclick="batchAction(\'start-and-study\')" title="' +
       "一键：为没开浏览器的账号逐个拉起 Chrome（每个约 10~40 秒）→ 等端口就绪 → " +
       "自动开始学习。已在跑的自动跳过；并发满了的会排队" +
-      '">启动并看视频<span class="bb-note">（' + deadSel + " 个要起浏览器）</span></button>"
+      // ⚠ 2026-11-29 用户实拍：「这个显示的也有问题，是不是应该显示已经正在运行的
+      // 账号的状态或者运行的模式」。原来只说"要起几个浏览器"，没说"会启动几个学习任务"、
+      // 也没说"跳过几个已在跑的"。补齐三项，用户点之前就能算清楚。
+      '">启动并看视频<span class="bb-note">（起 ' + deadSel + " 个浏览器 · 启动 " +
+      deadSel + " 个学习任务" +
+      (runningSel ? " · 跳过 " + runningSel + " 个已在跑" : "") +
+      "）</span></button>"
     : "";
   html += '<b>已选 ' + n + ' 个</b>' +
     (runningSel ? '<span class="tag t-learn">其中 ' + runningSel + " 个运行中</span>" : "") +
     // 并发状态：满了用红标签，没满用中性标签（用户一眼看出还能不能再起）
     '<span class="tag ' + (room > 0 ? "t-learn" : "t-low") +
-    '" title="全局同时学习上限（在「账号设置 → 面板设置」里改）">并发 ' +
-    concLive + "/" + concLimit + "</span>" +
+    // ⚠ 2026-11-29 用户实拍：「为什么会显示并发 0/2，这不是并发」。
+    // 它是**容量指示器**（同时学习上限 2、当前 0 个在跑），不是"你开了 2 个并发"。
+    // 改成「同时学习 X/上限 Y」，语义明确。
+    '" title="全局同时学习上限：现在 ' + concLive + ' 个在跑，最多允许 ' +
+    concLimit + ' 个（在「账号设置 → 面板设置」里改）">同时学习 ' +
+    concLive + "/上限 " + concLimit + "</span>" +
     fleetTag +
     queueTag +
     // 三个动作按「从轻到重」排：启动浏览器（只起）→ 启动并学习（起+学）→ 开始学习（只学）
@@ -2413,6 +2423,11 @@ function renderBrowser(state, browser, label) {
   if (startBtn) {
     startBtn.disabled = !!b.port_alive || !b.can_start;
     const picked = SEL.size;
+    // 勾选里「端口没开」= 真正需要启动的；「端口已开」= 会跳过的。
+    // ⚠ 2026-11-29：之前直接用 picked 当"启动几个"，把已运行的也算进去了（用户实拍）。
+    const selCards = ((STATE && STATE.cards) || []).filter((c) => SEL.has(c.label));
+    const deadCount = selCards.filter((c) => !c.port_alive).length;
+    const skippedCount = picked - deadCount;
     if (!b.can_start) {
       startBtn.textContent = "缺 Chrome";
       startBtn.title = "没找到 Chrome：设环境变量 XXT_GXKS_CHROME 指向 chrome.exe";
@@ -2422,9 +2437,18 @@ function renderBrowser(state, browser, label) {
         "不需要再启动。要重启请先点右边「停止」。";
     } else if (picked >= 2) {
       // 勾了多个：这个按钮是多账号入口（`startBrowser()` 会转批量）
-      startBtn.textContent = "启动 " + picked + " 个";
-      startBtn.title = "勾选了 " + picked + " 个账号：会为它们全部拉起 Chrome" +
-        "（已在跑的自动跳过），并各自注入登录态";
+      //
+      // ⚠ 2026-11-29 用户实拍：「我现在只选择 1 个，先前启动过的那个还是算在内了，
+      //   重复算了」。原来这里用 `picked`（**勾选数**）显示，勾了 test（已在跑）
+      //   + default（没开）就显示「启动 2 个」，而实际只需要启动 1 个。
+      //   改用 `deadCount`（勾选里**端口没开**的数量）—— 与批量栏的 `deadSel` 同口径。
+      startBtn.textContent = deadCount
+        ? "启动 " + deadCount + " 个" +
+          (skippedCount ? "（跳过 " + skippedCount + " 个已运行）" : "")
+        : "都已在运行";
+      startBtn.title = "勾选了 " + picked + " 个账号，其中 " +
+        (skippedCount ? skippedCount + " 个已在运行（会跳过）、" : "") +
+        deadCount + " 个需要启动 Chrome（各自注入登录态）";
     } else {
       startBtn.textContent = "启动并登录";
       startBtn.title = "用本账号的端口与 profile 目录拉起 Chrome，" +
