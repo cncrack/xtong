@@ -87,5 +87,4 @@
 | G-35 | 自动检测漏 ExamMessage（同一坑第二次踩）+ 日志黑色区域没变高 | 2026-11 | `BACKLOG-archive-2026.md` |
 | G-36 | 交卷后白等 60 秒（平台从不自己跳判分页） | 2026-11 | `BACKLOG-archive-2026.md` |
 | — | **STATUS 架构膨胀**（93K→2.7K，按职责拆 4 个文件） | 2026-11 | `BACKLOG-archive-2026.md` |
-
-
+| G-6 | 题型只放行单选（13 种里 1 种） | 2026-12 | `BACKLOG-archive-2026-11.md` |

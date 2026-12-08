@@ -212,15 +212,62 @@ def parse_tm_rows(rows: list | None, type_map: dict[str, str] | None = None) -> 
     return questions
 
 
+#: 归一化时要去掉的「装饰性字符」：中英文引号、书名号、空白。
+#:
+#: ⚠ 2026-12-08 用户实拍：`[FAIL] 模型答案无法映射到选项：十个坚持`。
+#: 查浏览器发现**选项 B 就是「十个坚持」**，只是平台原文带中文引号：
+#:     B、“十个坚持”      <- 平台原文
+#:     十个坚持           <- AI 的回答（没带引号）
+#: 精确匹配失败 -> 抛错 -> 整卷停止。
+#:
+#: 题目里选项大量带引号（该题 4 个选项全带），AI 很难每次原样输出标点。
+#: 所以匹配前先归一化 —— 只用于**比较**，不改变写进平台的实际 value。
+_DECOR_RE = re.compile(r'[“”"\'‘’《》〈〉 \t]+')
+
+
+def _norm_option(text: str) -> str:
+    """选项文本归一化：全角转半角、去引号/书名号/空白、去首尾标点。
+
+    只用于**匹配**，不用于写库或填平台 —— 平台拿到的仍是原始 key。
+    """
+    s = str(text or "")
+    s = "".join(
+        chr(ord(ch) - 0xFEE0) if 0xFF01 <= ord(ch) <= 0xFF5E else ch
+        for ch in s
+    )
+    s = s.replace("\u3000", "")
+    s = _DECOR_RE.sub("", s)
+    return s.strip("。，、；：！？,.;:!?")
+
+
+def _match_option(text: str, norm_options: list[str]) -> int | None:
+    """在归一化选项里找 `text`。
+
+    返回：>=0 唯一命中 / -1 多义（拒绝猜）/ None 没找到。
+    """
+    key = _norm_option(text)
+    if not key:
+        return None
+    hits = [i for i, o in enumerate(norm_options) if o == key]
+    if len(hits) == 1:
+        return hits[0]
+    if len(hits) > 1:
+        return -1
+    return None
+
+
 def keys_from_answer(answers: list[str], options: list[str]) -> list[str]:
     """把模型给的答案映射成选项 key（a/b/c/d）。
 
-    模型可能回「B」「B、选项文本」「选项文本」三种形态，都认；映射不上就抛错——
-    填错一题比不填更糟，用户要核对的正是"它到底填了什么"。
+    模型可能回「B」「B、选项文本」「选项文本」三种形态，都认；
+    文本匹配走**归一化**（去引号/空白/全角差异），见 `_norm_option`。
+    实在映射不上才抛错——填错一题比不填更糟。
     """
-    norm_options = [text_of(o) for o in options]
-    valid = set(_keys(len(norm_options)))
+    raw_options = [text_of(o) for o in options]
+    norm_options = [_norm_option(o) for o in raw_options]
+    valid = set(_keys(len(raw_options)))
     out: list[str] = []
+
     for raw in answers or []:
         text = str(raw or "").strip()
         if not text:
@@ -235,18 +282,26 @@ def keys_from_answer(answers: list[str], options: list[str]) -> list[str]:
         matched = _OPTION_LETTER_RE.match(text)
         if matched:
             letter, rest = matched.group(1).lower(), text_of(matched.group(2))
-            if rest and rest in norm_options:
-                # 文本精确命中优先：平台若调过选项顺序，字母会撒谎、文本不会
-                out.append(chr(97 + norm_options.index(rest)))
+            # ① 文本优先（归一化后）：平台若调过选项顺序，字母会撒谎、文本不会
+            idx = _match_option(rest, norm_options) if rest else None
+            if idx is not None and idx >= 0:
+                out.append(chr(97 + idx))
                 continue
+            if idx == -1:
+                raise WorkError(
+                    "ai", f"答案「{rest[:30]}」归一化后匹配到多个选项，无法确定")
             if letter in valid:
-                # 文本对不上（模型改写/截断）时按模型明说的字母填。
-                # 不因为描不对就整卷拒收——留到人工核对页上改，比整卷不做更可行。
+                # 文本对不上时按模型明说的字母填（留人工核对，比整卷不做可行）
                 out.append(letter)
                 continue
-        if text in norm_options:
-            out.append(chr(97 + norm_options.index(text)))
+        # ② 纯文本（归一化后）
+        idx = _match_option(text, norm_options)
+        if idx is not None and idx >= 0:
+            out.append(chr(97 + idx))
             continue
+        if idx == -1:
+            raise WorkError(
+                "ai", f"答案「{text[:30]}」归一化后匹配到多个选项，无法确定")
         raise WorkError("ai", f"模型答案无法映射到选项：{text[:40]}")
     if not out:
         raise WorkError("ai", "模型没有给出答案")
