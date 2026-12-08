@@ -554,6 +554,13 @@ tr:last-child td{border-bottom:0}
                      box-shadow:inset 0 -1px 0 var(--line)}
 tbody tr:hover{background:#f7f9fc}
 /* 行首 3px 状态色条：已完成绿 / 学习中琥珀 / 未学灰 */
+/* 做过练习的行整行浅绿（2026-12-08 用户要「再加 C 高亮整行」）。
+   用 background 而不是改左边色条：色条已表达「学习状态」（done/learning/none），
+   练习记录是**另一个维度**，两者可以同时成立。
+   ⚠ 必须比 hover 更靠后或用 !important 级别的具体度 —— 这里用 tr.s-tried 的
+   双类选择器，具体度高于单类 hover，不会被覆盖。 */
+tr.s-tried{background:#f0f9f0}
+tr.s-tried:hover{background:#e6f4e6}
 tr.s-done td:first-child{box-shadow:inset 3px 0 0 #86c9ac}
 tr.s-learn td:first-child{box-shadow:inset 3px 0 0 #f2c272}
 tr.s-none td:first-child{box-shadow:inset 3px 0 0 #d9dce1}
@@ -1191,9 +1198,19 @@ function practiceCell(row) {
   // 做过 1 次和做过 5 次对用户的决策完全不同（要不要重做、上次是不是做砸了）。
   const times = Number(row.attempt_count || 0);
   const lastAt = String(row.attempt_last_at || "");
+  // 得分来自**平台判分页**（2026-12-08）：交卷后 `parse_review_online` 解析出的
+  // `got_score` / `total_score`，由 `gxks_work._record_attempt_to_sections` 回写。
+  // **不是本地推测** —— 用户明确要求「数据要和平台一致」。
+  const gotScore = row.attempt_score;
+  const maxScore = row.attempt_max_score;
+  const scoreTxt = (gotScore !== undefined && gotScore !== null && maxScore)
+    ? " · " + numv(gotScore) + "/" + numv(maxScore) + " 分"
+    : "";
   const didTag = times
     ? '<span class="tag t-done" title="本账号已提交过 ' + times + " 次" +
-      (lastAt ? "，上次 " + esc(lastAt) : "") + '">已做 ' + times + " 次</span>"
+      (lastAt ? "，上次 " + esc(lastAt) : "") +
+      (scoreTxt ? "；最近一次" + esc(scoreTxt.slice(3)) : "") +
+      '">已做 ' + times + " 次" + scoreTxt + "</span>"
     : "";
   if (row.practice_ready) {
     return didTag + (didTag ? " " : "") +
@@ -2911,8 +2928,12 @@ function barHtml(label, done, total, note) {
 }
 
 function secRowClass(row) {
-  if (row.state === "done") return "s-done";
-  return row.state === "learning" ? "s-learn" : "s-none";
+  // 做过练习的行要高亮（2026-12-08 用户要求「再加 C 高亮整行」）。
+  // 用**独立 class** 而不是改 s-done：两者语义不同 ——
+  // 「已完成」说的是学时，`s-tried` 说的是练习做过。可能同时成立。
+  const tried = Number(row.attempt_count || 0) > 0 ? " s-tried" : "";
+  if (row.state === "done") return "s-done" + tried;
+  return (row.state === "learning" ? "s-learn" : "s-none") + tried;
 }
 
 // 一个分区内的表；已完成区不再重复"状态"列，也不给"学这节"

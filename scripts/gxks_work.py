@@ -37,6 +37,7 @@ from xxt.adapters.gxks import driver as gdriver  # noqa: E402
 from xxt.adapters.gxks import login as glogin  # noqa: E402
 from xxt.adapters.gxks import selectors  # noqa: E402
 from xxt.adapters.gxks import practice  # noqa: E402
+from xxt.adapters.gxks import sections_cache as gsections_cache  # noqa: E402
 from xxt.adapters.gxks import work as gwork  # noqa: E402
 from xxt.ai.llm import LLMError  # noqa: E402   (LLM 错误类型共用；客户端用 gxks 专属的)
 from xxt.ai.quiz import build_messages, parse_llm_json  # noqa: E402
@@ -53,6 +54,126 @@ from xxt.store.schema_gxks import open_question_bank  # noqa: E402
 LOW_CONFIDENCE = 0.85
 
 EXIT_OK, EXIT_NO_PAGE, EXIT_LOGIN, EXIT_TYPE, EXIT_FAIL = 0, 2, 3, 4, 5
+
+
+def _record_attempt_to_sections(settings, label: str, section_id: str,
+                                bundle: dict) -> bool:
+    """交卷入库后，把**平台判分页的真实成绩**回写到节列表缓存。
+
+    ## 为什么需要（2026-12-08 用户：「做完一次练习之后，在学习进度已完成列表中
+    ## 没有马上更新。不方便查看」）
+
+    原来做完练习只写题库和操作记录，**节列表缓存一动不动** —— 面板要等你手动点
+    「刷新节列表」（1 分钟、要访问平台）才更新。
+
+    ## 为什么数据必须来自平台（用户原话）
+
+    > 「我们的数据不是应该和平台的页面的数据一致吗，真实要从平台得到数据，
+    >  我们才能后续操作，如果只是纯本地，那如果和平台不一致，意义不大」
+
+    **完全同意。** 所以这里只写 `bundle` 里由判分页解析出的字段：
+          got_score   = 平台「总得分」
+          total_score = 平台「试卷总分」
+    而 `parse_review_online` 有三重校验（逐题得分合计 == 总得分、
+    逐题满分合计 == 试卷总分），**校验不过根本走不到这里**。
+
+    ## 不写历史
+
+    只存「最近一次」，历史在题库 `gx_q_imports.raw_json` 里已有。
+    存历史会让缓存文件随做题次数无限增长（AGENTS 要求估增速）。
+
+    ## 失败不影响主流程
+
+    练习做完了就是做完了，缓存写失败只是面板显示晚一点。
+    所以这里吞掉异常、只打印警告。
+
+    :return: 是否写成功
+    """
+    got = bundle.get("got_score")
+    total = bundle.get("total_score")
+    if got is None or total is None:
+        print("      [WARN] 判分页没给出得分，节列表不更新（宁可空着也不写假数据）")
+        return False
+
+    sid = str(section_id or bundle.get("section_id") or "").strip()
+    if not sid:
+        print("      [WARN] 不知道是哪一节，节列表不更新")
+        return False
+
+    debug_dir = settings.data_dir / "debug"
+    course = str(bundle.get("course_id") or "")
+
+    # ⚠ **必须定位到「实际包含这一节」的那个缓存文件**（2026-12-08 实测踩到）：
+    #
+    # `bundle["course_id"]` 一直是空字符串（`parse_review_online` 的默认值，
+    # 业务方从没填过）。而 `sections_cache.path(dbg, label, "")` 会拼出**老文件名**
+    # `sections_default.json`，可面板当前显示的是 `sections_default_32.json`
+    # （课程 value=32）—— 结果：**写进了面板根本不读的那份文件**，
+    # 函数还返回 True，看着像成功（实测：sections_default.json 有值、
+    # sections_default_32.json 全是 None）。
+    #
+    # 修法：按 `read_paths()` 的顺序（先带课程、后老文件）**逐个找真正含这节的那份**，
+    # 找到了就用它的课程号定位。这样无论 bundle 有没有 course 都能写对。
+    chosen_course: str | int | None = course
+    if not course:
+        # 扫**所有**该账号的缓存文件（不只是 read_paths 那两个候选），
+        # 挑「含这一节 且 read_at 最新」的那份，用它的 course。
+        #
+        # ⚠ 为什么要扫全部：`bundle["course_id"]` 永远是空，而
+        # `read_paths(dbg, label, "")` 在 course 为空时
+        # `path()` 与 `legacy_path()` 拼出**同一个文件名**，去重后只剩老文件
+        # `sections_default.json`（实测 read_at 还是 2026-11-08，一个月前）。
+        # 面板真正读的是 `sections_default_32.json`（course=32，read_at 今天）。
+        # 只按 read_paths 找 → 必然写进面板不读的那份（实测踩到）。
+        best_course: str | int | None = None
+        best_at = ""
+        for cand in sorted(debug_dir.glob("sections_%s*.json" % label)):
+            if cand.name.endswith(".bak") or "_archive" in cand.name:
+                continue
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not any(str(r.get("platform_chapter_id")) == sid
+                       for r in (data.get("rows") or [])):
+                continue
+            at = str(data.get("read_at") or "")
+            if best_course is None or at > best_at:
+                best_course, best_at = data.get("course") or "", at
+        if best_course is not None:
+            chosen_course = best_course
+
+    # 读旧次数再 +1（本函数每交卷成功调一次，所以 +1 就等于「累计交卷次数」）
+    prev = 0
+    try:
+        for p in gsections_cache.read_paths(debug_dir, label, chosen_course):
+            if not p.exists():
+                continue
+            data = json.loads(p.read_text(encoding="utf-8"))
+            for r in (data.get("rows") or []):
+                if str(r.get("platform_chapter_id")) == sid:
+                    prev = int(r.get("attempt_count") or 0)
+                    break
+    except Exception:                                      # noqa: BLE001
+        prev = 0
+
+    try:
+        ok = gsections_cache.update_row(
+            debug_dir, label, chosen_course, sid,
+            attempt_count=prev + 1,
+            attempt_last_at=str(bundle.get("start_time") or ""),
+            attempt_score=float(got),
+            attempt_max_score=float(total),
+        )
+    except Exception as exc:                               # noqa: BLE001
+        print(f"      [WARN] 节列表回写失败（不影响练习结果）：{type(exc).__name__}: {exc}")
+        return False
+
+    if ok:
+        print(f"      节列表已更新：已做 {prev + 1} 次 · {got:g}/{total:g} 分")
+    else:
+        print("      [WARN] 节列表回写未命中（该节不在缓存里，请点「刷新节列表」）")
+    return ok
 
 
 def _settings() -> Settings:
@@ -706,6 +827,10 @@ def main() -> int:
                         ordinals=site_ordinals)
                     if cleared:
                         print(f"      待确认清单：{cleared} 题已按平台标准答案标为已核验")
+                    # 2026-12-08：把平台判分页的真实成绩回写到节列表缓存，
+                    # 面板 4 秒轮询就能看到「已做 N 次 · X/Y 分」（秒级，不用手动刷新）。
+                    _record_attempt_to_sections(
+                        settings, label, args.section_id, graded_bundle)
                 except Exception as exc:                       # noqa: BLE001
                     print(f"[WARN] 判分页入库未完成：{type(exc).__name__}: {exc}")
                     print("       交卷本身已成功，不受影响。")
@@ -852,6 +977,8 @@ def main() -> int:
                         # 现在只陈述事实：这些题走的是平台标准答案。
                         print(f"      待确认清单：本次 {len(site_ordinals)} 题均用平台标准答案"
                               f"判定，无需人工确认")
+                    # 2026-12-08：同自动入库点，把平台真实成绩回写节列表。
+                    _record_attempt_to_sections(settings, label, args.section_id, graded)
                 except Exception as exc:              # noqa: BLE001
                     print(f"[WARN] 入库未完成：{type(exc).__name__}: {exc}", file=sys.stderr)
 

@@ -83,7 +83,11 @@ def update_row(debug_dir: Path, label: str, course: str | int | None,
                exam_id: int | str | None = None,
                name: str = "", required_minutes: int | float | None = None,
                idx: int | None = None, category: str = "",
-               playing: bool | None = None) -> bool:
+               playing: bool | None = None,
+               attempt_count: int | None = None,
+               attempt_last_at: str | None = None,
+               attempt_score: float | None = None,
+               attempt_max_score: float | None = None) -> bool:
     """把某一节的最新状态**本地回写**进缓存，返回是否写成功。
 
     为什么要它（用户 2026-11-02）：节列表缓存只有 `gxks_sections.py`（人工点
@@ -217,6 +221,43 @@ def update_row(debug_dir: Path, label: str, course: str | int | None,
         if exam_id is not None and str(r.get("exam_id")) != str(exam_id):
             r["exam_id"] = exam_id
             changed = True
+        # —— 练习记录（2026-12-08 用户：「做完一次练习之后，在学习进度已完成列表中
+        #    没有马上更新」）。
+        #
+        # ## 数据必须来自平台，不能本地推测
+        #
+        # 用户明确要求：「我们的数据不是应该和平台的页面的数据一致吗，
+        # 真实要从平台得到数据」。所以这四个字段**只信任平台判分页**：
+        #   attempt_count     —— 累计交卷次数（本地 +1，因为每次交卷成功才写）
+        #   attempt_last_at   —— 平台判分页对应的这次提交时间
+        #   attempt_score     —— 平台「总得分」
+        #   attempt_max_score —— 平台「试卷总分」
+        #
+        # **判分页解析或校验失败时调用方根本不会调本函数**（`parse_review_online`
+        # 有三重校验：逐题得分合计 == 总得分、逐题满分合计 == 试卷总分），
+        # 所以这里不需要再判「数据可不可信」——能传进来就是校验过的。
+        #
+        # 只存**最近一次**，不存历史：历史在题库 `gx_q_imports.raw_json` 里已有，
+        # 这里存历史会让缓存文件随做题次数无限增长（违反 AGENTS 的增速要求）。
+        if attempt_count is not None:
+            n = int(attempt_count)
+            if r.get("attempt_count") != n:
+                r["attempt_count"] = n
+                changed = True
+        if attempt_last_at:
+            if r.get("attempt_last_at") != attempt_last_at:
+                r["attempt_last_at"] = attempt_last_at
+                changed = True
+        if attempt_score is not None:
+            s = float(attempt_score)
+            if r.get("attempt_score") != s:
+                r["attempt_score"] = s
+                changed = True
+        if attempt_max_score is not None:
+            m = float(attempt_max_score)
+            if r.get("attempt_max_score") != m:
+                r["attempt_max_score"] = m
+                changed = True
         # 正在播这一节（纯展示标记，见 docstring 的 `playing` 一段）：
         # 平台回读的 state 还是 not_started 时，靠它让面板显示「学习中」。
         # ⚠ `playing=None`（调用方不关心标记，如 SKIP 回写）必须**原样跳过**
