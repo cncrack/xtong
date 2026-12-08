@@ -2127,7 +2127,117 @@ def _chrome_start_message(settings: Any, acc: Any, port: int,
 def create_app(settings: Settings) -> FastAPI:
     from .page import PAGE
 
-    app = FastAPI(title="第二平台控制台", docs_url=None, redoc_url=None)
+    # 线程池扩容必须在**事件循环启动后**做（lifespan 正是这个时机）。
+    # 定义放前面，才能作为 `FastAPI(lifespan=...)` 参数传进去 ——
+    # 比事后赋 `app.router.lifespan_context` 标准（后者属于内部实现）。
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def _lifespan(_app: Any):
+        # ---- 启动：把 anyio 线程池从默认 40 提到 100 ----
+        # 为什么需要、为什么不能写在这里之外，见下方「面板卡死防护」注释。
+        try:
+            import anyio.to_thread
+            limiter = anyio.to_thread.current_default_thread_limiter()
+            old = limiter.total_tokens
+            limiter.total_tokens = 100
+            print(f"[OK] 线程池上限 {old} -> 100（防长请求占满导致面板假死）")
+        except Exception as exc:                          # noqa: BLE001
+            print(f"[WARN] 调线程池上限失败（不影响启动）：{type(exc).__name__}: {exc}")
+        yield
+        # ---- 关闭时（暂无清理）----
+
+    app = FastAPI(title="第二平台控制台", docs_url=None, redoc_url=None,
+                  lifespan=_lifespan)
+
+    # ===== 面板卡死防护（2026-12-09 实查）=====
+    #
+    # ## 现象
+    #
+    # 用户点「确认交卷并入库」无反应；实测直接 POST `/api/work/submit`
+    # 也 TimeoutError（8 秒无响应），连首页 `/` 都取不到。
+    # 进程线程只剩 2 个、CPU 不涨（不是死循环，是**阻塞/排队**）。
+    #
+    # ## 根因
+    #
+    # 面板 **29 个端点全是同步 `def`** —— FastAPI 把它们丢进 anyio 线程池执行。
+    # ⚠ 2026-12-09 我第一版写「默认上限 `min(32, CPU+4)` = 16 核 -> 20 个」，
+    # **实测是 40**（启动日志 `[OK] 线程池上限 40 -> 100`）。
+    # 所以真实情况比原估更严重：**40 个槽位全被占满**才卡死，
+    # 说明不是"几个长请求占坑"，而是请求在**大量堆积**。
+    #
+    # 同时前端的节奏是：每个浏览器标签页 = 1 条常驻 SSE + 每 4 秒轮询 `/api/state`。
+    # 一旦有几个**长阻塞**请求同时在跑（`/api/sections/refresh` 跑脚本约 60 秒、
+    # `/api/ai/test` 等 LLM 30 秒、browser 操作等 CDP …），20 个槽位被占满，
+    # **后续所有同步请求无限排队** -> 前端看到的界面就是「点了没反应 / 整页空白」。
+    #
+    # ## 两层防护
+    #
+    # ① **扩池**（本条）：把上限提到 100。立刻缓解，但只是加厚队列，
+    #    治不了「长请求占坑」本身。
+    # ② **诊断中间件**（下一条）：记录每个请求耗时，超过阈值就告警。
+    #    下次再卡死，日志能直接指到是哪个接口、卡了多久 —— 不用再靠猜。
+    #
+    # 为什么不把 29 个端点改成 async：它们是**真同步阻塞**（subprocess/文件/DB），
+    # 改成 `async def` 反而会**阻塞事件循环**（更糟，见 `/api/events` 里
+    # 2026-11-04 的注释：`q.get` 阻塞读曾把整个面板卡死）。
+    # 正确方向是「减少长请求占用」，那是下一步的事。
+    # ⚠ **必须在事件循环启动后调**（2026-12-09 实测踩到）：
+    # `anyio.to_thread.current_default_thread_limiter()` 在**同步上下文**里会抛
+    # `NoEventLoopError: Not currently running on any asynchronous event loop`。
+    # 第一版直接写在 `create_app()` 里 → 被 except 吞掉 → **池子根本没扩**，
+    # 日志里只有一行 [WARN]。要不是我坚持看启动输出，会一直以为"已生效"。
+    #
+    # 正确做法：注册 `startup` 钩子，等事件循环起了再改。
+    # ===== 请求耗时诊断（2026-12-09：面板反复「点了没反应」，之前没法定位）=====
+    #
+    # ## 为什么需要
+    #
+    # 2026-12-09 两次卡死（00:20 左右、01:00 左右），我只能靠「线程数 2、
+    # CPU 不涨、POST 超时」倒推，**拿不到「是哪个接口卡住的」**。
+    # 没有这个日志，每次排查都是猜。
+    #
+    # ## 记录什么
+    #
+    # 每个请求一行：`[req] POST /api/work/submit 1203ms`；
+    # 超过 `_SLOW_MS`（默认 3 秒）标 `[SLOW]`，超 10 秒标 `[VERY SLOW]`。
+    # **只记路径与耗时，不记 body**（body 可能含账号代号）。
+    #
+    # ## 为什么用中间件而不是逐个端点加
+    #
+    # 29 个端点逐个加必然漏（这正是「同类点审计」要防的）。
+    # 中间件是**唯一入口**，新增端点自动覆盖，不会散落。
+    #
+    # ## 只在必要时详细
+    #
+    # 正常请求（<3 秒）也只打一行 —— 量不大（前端 4 秒一轮询 = 每分钟约 15 行），
+    # 但能在卡死时提供完整时间线。若嫌吵可把 `_SLOW_MS` 调低只看慢的。
+    _SLOW_MS = 3000
+    _VERY_SLOW_MS = 10000
+
+    @app.middleware("http")
+    async def _timing(request: Any, call_next: Any) -> Any:
+        t0 = time.monotonic()
+        path = request.url.path
+        method = request.method
+        try:
+            resp = await call_next(request)
+        except Exception as exc:                          # noqa: BLE001
+            ms = (time.monotonic() - t0) * 1000
+            print(f"[req] {method} {path} {ms:.0f}ms  ❌ {type(exc).__name__}: {exc}")
+            raise
+        ms = (time.monotonic() - t0) * 1000
+        # ⚠ SSE 长连接（`/api/events`）本来就不会结束，打日志只会刷屏且无意义。
+        if path == "/api/events":
+            return resp
+        if ms >= _VERY_SLOW_MS:
+            print(f"[VERY SLOW] {method} {path} {ms:.0f}ms ← 超过 10 秒，"
+                  f"它占着线程池槽位（默认 40 个槽全占满 -> 面板『点了没反应』）")
+        elif ms >= _SLOW_MS:
+            print(f"[SLOW] {method} {path} {ms:.0f}ms")
+        else:
+            print(f"[req] {method} {path} {ms:.0f}ms")
+        return resp
     debug_dir = settings.data_dir / "debug"
 
     # **认领孤儿任务**（2026-11-05）：面板重启后 `_JOBS`（内存表）是空的，

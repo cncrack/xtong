@@ -115,6 +115,7 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 
 | 编号 | 问题一句话 | 修复日期 | 证据 |
 |---|---|---|---|
+| G-50 | 面板反复假死（点按钮无反应/整页空白）：29 个同步端点挤占 40 槽线程池 | 2026-12-09 | devlog `2026-12-09-04`，`test_gxks_panel_deadlock_guard.py` 11 条；扩池 40→100 + 耗时中间件。**真凶待 SLOW 日志确认** |
 | G-49 | **前端 JS 从没做过语法检查** → 漏一个 `}` 整页失效，测试全绿才发现不了 | 2026-12-09 | devlog `2026-12-09-03`，`test_gxks_page_js_syntax.py` 3 条（node --check，**已反向验证**）|
 | G-48 | 我用短字符串锚点插代码 → 插进 `renderAi` 并吃掉它的 `box.innerHTML` → 学习进度整块空白 | 2026-12-09 | devlog `2026-12-09-02`，+5 条作用域测试 |
 | G-47 | 节列表宽屏出横滑条 + 做完练习回顶部要重翻 | 2026-12-09 | devlog `2026-12-09-01`，`test_gxks_sections_scroll_ui.py` 10 条 |
@@ -124,7 +125,6 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 | G-43 | 节列表整块空白（`secTableHtml` 引用 `state` 但它只是 `load()` 局部变量，全局叫 `STATE`）| 2026-11-30 | devlog `2026-11-30-02`，`test_gxks_frontend_scope.py` 4 条（**已做反向验证**：去掉参数则测试失败）|
 | G-41 | 选 test 却启动林鑫阳（勾选≠选中，`browserLabel` 用 `LABEL`）| 2026-11-30 | devlog `2026-11-30-01`，`test_gxks_browser_label_selection.py` 5 条 |
 | G-42 | 视频 loading 卡死时干等（白等 5 分钟后播放帧消失）| 2026-11-30 | devlog `2026-11-30-01`，`test_gxks_loading_timeout.py` 8 条 |
-| G-40 | 重开一节时续播点在结尾 → 视频一开就 ended、画面不动、学时卡住 | 2026-11-29 | devlog `2026-11-29-06`，`test_gxks_open_section_resume.py` 7 条；**实测 1319 从 32/52 → 54/52 达标** |
 
 ---
 
