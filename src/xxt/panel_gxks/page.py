@@ -129,6 +129,17 @@ section{grid-column:span 12;background:var(--card);border:1px solid var(--line);
   /* 窄屏节列表也保持滚动条，只是高度与最小宽收窄（仍够横滑看全关键列） */
   details.blk>.body .table-wrap{max-height:50vh}
   details.blk>.body .table-wrap table{min-width:440px}
+  /* ⚠ 2026-12-09 用户实拍：宽屏下「已完成」列表也出现水平滚动条，
+     查看不方便。上面那条 min-width:440px 是为 **375px 窄屏**写的
+     （5 列真的塞不下），但在宽屏也生效 → 表格被强制拉宽 → 横滑条。
+     宽屏 5 列完全排得下，不该横滑，所以这里反向覆盖回自适应。
+     **不删原规则**：窄屏（≤760px）行为保持不变，符合 AGENTS 手机端约定。 */
+  @media (min-width:761px){
+    details.blk>.body .table-wrap table{min-width:0;width:100%}
+    /* 节名可能较长：给它弹性空间，别把「学时/练习」列挤没了 */
+    details.blk>.body .table-wrap th:first-child,
+    details.blk>.body .table-wrap td:first-child{min-width:180px}
+  }
   /* TAB 条：可横向滑动，不换行 */
   .pagetabs{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
   .pagetabs button{padding:7px 14px;font-size:13px}
@@ -561,6 +572,15 @@ tbody tr:hover{background:#f7f9fc}
    双类选择器，具体度高于单类 hover，不会被覆盖。 */
 tr.s-tried{background:#f0f9f0}
 tr.s-tried:hover{background:#e6f4e6}
+/* 「刚做完」闪一下（2026-12-09 用户要求定位到刚操作的那节）。
+   与 s-tried 的常驻浅绿区分：这个是**短暂动画**，1.6 秒后由 JS 移除 class。
+   用 outline 而不是再改 background —— outline 不参与布局、不打架。 */
+@keyframes s-flash-kf{
+  0%   {outline:2px solid #4a9d6e; outline-offset:-2px}
+  50%  {outline:2px solid #7fd1a0; outline-offset:-2px}
+  100% {outline:2px solid transparent; outline-offset:-2px}
+}
+tr.s-flash{animation:s-flash-kf 1.6s ease-out}
 tr.s-done td:first-child{box-shadow:inset 3px 0 0 #86c9ac}
 tr.s-learn td:first-child{box-shadow:inset 3px 0 0 #f2c272}
 tr.s-none td:first-child{box-shadow:inset 3px 0 0 #d9dce1}
@@ -2630,7 +2650,70 @@ function renderAi(state) {
   html += '</div>';
 
   html += "</div>";
+
+  // ===== 滚动保持 + 定位到刚做完的那节（2026-12-09 用户要求）=====
+  //
+  // 用户原话：「做完一个练习，这个位置要在原来操作的那题，
+  //           不要每次都要从上往下翻，查找，很不方便」
+  //
+  // ## 两个需求分开处理（不能只做一个）
+  //
+  // ① **保持当前位置**：整块重建（`innerHTML`）会让滚动回到顶部。
+  //    所以重建前记住「首个可见的那一节」，重建后滚回它的位置。
+  //    —— 只要用户没做新练习，翻到哪就还在哪。
+  // ② **跳到刚做完那节**：对比 `attempt_last_at` 有无变化，
+  //    变了就是刚交卷的那节 → 滚过去并闪一下高亮。
+  //    —— 这个优先于 ①（做完练习时你肯定想看那一节）。
+  //
+  // 借鉴日志区已验证的做法（`renderLogBox` 用行号锚点而非像素），
+  // 但这里用**节 ID** 当锚点：行高会随内容变，节 ID 不会。
+
+  // ① 重建前：取「当前第一个可见的节ID」当锚点
+  try {
+    const wrap = box.querySelector(".table-wrap");
+    const prevRows = box.querySelectorAll("tr[data-sid]");
+    if (wrap && prevRows.length) {
+      const wrapTop = wrap.getBoundingClientRect().top;
+      for (const tr of prevRows) {
+        if (tr.getBoundingClientRect().bottom > wrapTop) {
+          SEC_SCROLL_ANCHOR = tr.getAttribute("data-sid") || "";
+          break;
+        }
+      }
+    }
+  } catch (e) { /* 取不到就当没锚点，不影响渲染 */ }
+
+  // ② 检测「刚做完的那节」：attempt_last_at 变了的
+  let justTried = "";
+  for (const row of rows) {
+    const sid = String(row.platform_chapter_id || "");
+    const at = String(row.attempt_last_at || "");
+    if (!sid) continue;
+    const prev = SEC_ATTEMPT_SEEN[sid];
+    // 只在「从无到有」或「时间戳变了」时判定，且要真有交卷记录
+    if (at && prev !== undefined && prev !== at) justTried = sid;
+    if (at) SEC_ATTEMPT_SEEN[sid] = at;
+    else if (prev === undefined) SEC_ATTEMPT_SEEN[sid] = "";
+  }
+
   box.innerHTML = html;
+
+  // ③ 重建后：优先滚到刚做完那节；否则回到锚点那节
+  const target = justTried || SEC_SCROLL_ANCHOR;
+  if (target) {
+    try {
+      const tr = box.querySelector('tr[data-sid="' + target + '"]');
+      if (tr) {
+        tr.scrollIntoView({block: "center", behavior: justTried ? "smooth" : "auto"});
+        if (justTried) {
+          // 闪一下：让用户一眼看到「就是这节刚做完」
+          tr.classList.add("s-flash");
+          setTimeout(() => tr.classList.remove("s-flash"), 1600);
+        }
+      }
+    } catch (e) { /* 找不到就保持原样，不报错 */ }
+  }
+  SEC_SCROLL_ANCHOR = "";
 }
 
 // 显示测试/拉取的结果：ok=true 绿、false 红
@@ -2914,6 +2997,12 @@ async function reloginSession() {
 // 折叠状态记这里而不是只靠 DOM：4 秒轮询会整块重绘，DOM 上的 open 会丢。
 const SEC_OPEN = { todo: true, done: true };
 let SEC_SIG = "";                              // 数据签名没变就不重建 → 折叠状态、选中文字都不被打扰
+// 2026-12-09 用户要求：「做完一个练习，这个位置要在原来操作的那题，
+// 不要每次都要从上往下翻，查找，很不方便」。
+// 记「上一次看到的练习记录快照」：节ID -> attempt_last_at。
+// 下一次重建时对比，**哪节的时间戳变了 = 刚做完那节** -> 滚过去。
+let SEC_ATTEMPT_SEEN = {};                     // 纯内存，不落盘、不增长（最多 36 项）
+let SEC_SCROLL_ANCHOR = "";                    // 重建前看到的首个可见节ID（保持位置的锚点）
 
 const numv = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
@@ -2985,7 +3074,9 @@ function secTableHtml(rows, withState, state) {
     const studyBtn = row.state === "done" ? "" :
       '<button onclick="studyOne(' + esc(row.platform_chapter_id) + ')">学这节</button>';
     const ops = (workBtn + " " + studyBtn).trim();
-    html += '<tr class="' + secRowClass(row) + '"><td>' + esc(row.name) +
+    // data-sid：滚动定位用（2026-12-09）。放在 <tr> 上，重建后能精确找到那一行。
+    html += '<tr class="' + secRowClass(row) + '" data-sid="' +
+      esc(row.platform_chapter_id) + '"><td>' + esc(row.name) +
       '</td><td class="num">' + esc(row.done_minutes) + " / " +
       esc(row.required_minutes) + "分</td>" +
       (withState ? "<td>" + stateTag(row) + "</td>" : "") +

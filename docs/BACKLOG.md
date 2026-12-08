@@ -115,6 +115,7 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 
 | 编号 | 问题一句话 | 修复日期 | 证据 |
 |---|---|---|---|
+| G-47 | 节列表宽屏出横滑条 + 做完练习回顶部要重翻 | 2026-12-09 | devlog `2026-12-09-01`，`test_gxks_sections_scroll_ui.py` 10 条 |
 | G-46 | 做完练习列表不更新（脚本从不回写节缓存）| 2026-12-08 | devlog `2026-12-08-02`，`test_gxks_attempt_record.py` 10 条；实测平台真实成绩 100/100 |
 | G-45 | 选项带引号但 AI 答无引号 → 精确匹配失败 → 整卷停止 | 2026-12-08 | devlog `2026-12-08-01`，`test_gxks_option_text_norm.py` 13 条 |
 | G-44 | 约定靠自觉 → 每次都要用户提醒才遵守 | 2026-11-30 | devlog `2026-11-30-03`，`scripts/preflight.py` + `test_preflight_and_conventions.py` 12 条 |
@@ -124,7 +125,6 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 | G-40 | 重开一节时续播点在结尾 → 视频一开就 ended、画面不动、学时卡住 | 2026-11-29 | devlog `2026-11-29-06`，`test_gxks_open_section_resume.py` 7 条；**实测 1319 从 32/52 → 54/52 达标** |
 | G-37 | 补播必然失败：续播 cookie 让重载后 seek 回结尾，一开就 ended | 2026-11-29 | devlog `2026-11-29-04`，`test_gxks_resume_cookie.py` 7 条 |
 | G-38 | 做练习不拿账号锁 → 同账号「看视频+做练习」能双开抢浏览器 | 2026-11-29 | devlog `2026-11-29-04`，`test_gxks_account_lock.py` 6 + `test_gxks_work_button_guard.py` 4 |
-| G-39 | 补播只 1 次/5 分钟不够 + 无效时白等 240 秒 | 2026-11-29 | devlog `2026-11-29-05`，`test_gxks_replay_policy.py` 7 条 |
 
 ---
 
