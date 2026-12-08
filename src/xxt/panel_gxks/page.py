@@ -2651,69 +2651,9 @@ function renderAi(state) {
 
   html += "</div>";
 
-  // ===== 滚动保持 + 定位到刚做完的那节（2026-12-09 用户要求）=====
-  //
-  // 用户原话：「做完一个练习，这个位置要在原来操作的那题，
-  //           不要每次都要从上往下翻，查找，很不方便」
-  //
-  // ## 两个需求分开处理（不能只做一个）
-  //
-  // ① **保持当前位置**：整块重建（`innerHTML`）会让滚动回到顶部。
-  //    所以重建前记住「首个可见的那一节」，重建后滚回它的位置。
-  //    —— 只要用户没做新练习，翻到哪就还在哪。
-  // ② **跳到刚做完那节**：对比 `attempt_last_at` 有无变化，
-  //    变了就是刚交卷的那节 → 滚过去并闪一下高亮。
-  //    —— 这个优先于 ①（做完练习时你肯定想看那一节）。
-  //
-  // 借鉴日志区已验证的做法（`renderLogBox` 用行号锚点而非像素），
-  // 但这里用**节 ID** 当锚点：行高会随内容变，节 ID 不会。
-
-  // ① 重建前：取「当前第一个可见的节ID」当锚点
-  try {
-    const wrap = box.querySelector(".table-wrap");
-    const prevRows = box.querySelectorAll("tr[data-sid]");
-    if (wrap && prevRows.length) {
-      const wrapTop = wrap.getBoundingClientRect().top;
-      for (const tr of prevRows) {
-        if (tr.getBoundingClientRect().bottom > wrapTop) {
-          SEC_SCROLL_ANCHOR = tr.getAttribute("data-sid") || "";
-          break;
-        }
-      }
-    }
-  } catch (e) { /* 取不到就当没锚点，不影响渲染 */ }
-
-  // ② 检测「刚做完的那节」：attempt_last_at 变了的
-  let justTried = "";
-  for (const row of rows) {
-    const sid = String(row.platform_chapter_id || "");
-    const at = String(row.attempt_last_at || "");
-    if (!sid) continue;
-    const prev = SEC_ATTEMPT_SEEN[sid];
-    // 只在「从无到有」或「时间戳变了」时判定，且要真有交卷记录
-    if (at && prev !== undefined && prev !== at) justTried = sid;
-    if (at) SEC_ATTEMPT_SEEN[sid] = at;
-    else if (prev === undefined) SEC_ATTEMPT_SEEN[sid] = "";
-  }
-
+  // ⚠ 2026-12-09：这行曾被我的脚本误删（当时把「滚动保持」代码插错到本函数，
+  // 删除时连带吃掉了它）。AI 配置页靠它才渲染出来，缺了就是空白。
   box.innerHTML = html;
-
-  // ③ 重建后：优先滚到刚做完那节；否则回到锚点那节
-  const target = justTried || SEC_SCROLL_ANCHOR;
-  if (target) {
-    try {
-      const tr = box.querySelector('tr[data-sid="' + target + '"]');
-      if (tr) {
-        tr.scrollIntoView({block: "center", behavior: justTried ? "smooth" : "auto"});
-        if (justTried) {
-          // 闪一下：让用户一眼看到「就是这节刚做完」
-          tr.classList.add("s-flash");
-          setTimeout(() => tr.classList.remove("s-flash"), 1600);
-        }
-      }
-    } catch (e) { /* 找不到就保持原样，不报错 */ }
-  }
-  SEC_SCROLL_ANCHOR = "";
 }
 
 // 显示测试/拉取的结果：ok=true 绿、false 红
@@ -3243,8 +3183,71 @@ function renderSections(state) {
       : '<div class="empty">还没有学完的节。</div>') +
     "</div></details>";
   html += "</div>";
+
+  // ===== 滚动保持 + 定位到刚做完的那节（2026-12-09 用户要求）=====
+  //
+  // 用户原话：「做完一个练习，这个位置要在原来操作的那题，
+  //           不要每次都要从上往下翻，查找，很不方便」
+  //
+  // ## 两个需求分开处理（不能只做一个）
+  //
+  // ① **保持当前位置**：整块重建（`innerHTML`）会让滚动回到顶部。
+  //    重建前记住「首个可见的那一节」，重建后滚回它的位置。
+  // ② **跳到刚做完那节**：对比 `attempt_last_at` 有无变化，
+  //    变了就是刚交卷的那节 → 滚过去并闪一下高亮。优先于 ①。
+  //
+  // 用**节 ID** 当锚点而不是像素：行高随内容换行变化，像素锚点重建后会偏。
+  //
+  // ⚠ 2026-12-09 教训：我第一次用 `html += "</div>";\n  box.innerHTML = html;\n}`
+  //   当锚点插入，那串在文件里出现多次（`renderAi` 也是），
+  //   `replace(..., 1)` 换到了**第一个** → 代码插进 renderAi、还吃掉了它的
+  //   `box.innerHTML` → 学习进度与 AI 配置页双双空白。
+  //   **教训：跨函数插入必须用函数边界定位，不能用短字符串锚点。**
+
+  // ① 重建前：取「当前第一个可见的节ID」当锚点
+  try {
+    const wrap = box.querySelector(".table-wrap");
+    const prevRows = box.querySelectorAll("tr[data-sid]");
+    if (wrap && prevRows.length) {
+      const wrapTop = wrap.getBoundingClientRect().top;
+      for (const tr of prevRows) {
+        if (tr.getBoundingClientRect().bottom > wrapTop) {
+          SEC_SCROLL_ANCHOR = tr.getAttribute("data-sid") || "";
+          break;
+        }
+      }
+    }
+  } catch (e) { /* 取不到就当没锚点，不影响渲染 */ }
+
+  // ② 检测「刚做完的那节」：attempt_last_at 变了的
+  let justTried = "";
+  for (const row of rows) {
+    const sid = String(row.platform_chapter_id || "");
+    const at = String(row.attempt_last_at || "");
+    if (!sid) continue;
+    const prev = SEC_ATTEMPT_SEEN[sid];
+    if (at && prev !== undefined && prev !== at) justTried = sid;
+    if (at) SEC_ATTEMPT_SEEN[sid] = at;
+    else if (prev === undefined) SEC_ATTEMPT_SEEN[sid] = "";
+  }
+
   box.innerHTML = html;
-}
+
+  // ③ 重建后：优先滚到刚做完那节；否则回到锚点那节
+  const target = justTried || SEC_SCROLL_ANCHOR;
+  if (target) {
+    try {
+      const tr = box.querySelector('tr[data-sid="' + target + '"]');
+      if (tr) {
+        tr.scrollIntoView({block: "center", behavior: justTried ? "smooth" : "auto"});
+        if (justTried) {
+          tr.classList.add("s-flash");
+          setTimeout(() => tr.classList.remove("s-flash"), 1600);
+        }
+      }
+    } catch (e) { /* 找不到就保持原样，不报错 */ }
+  }
+  SEC_SCROLL_ANCHOR = "";
 
 async function refreshSections() {
   // 带上当前显示的课程 value：B1 之后缓存按课程分开，不带就会写到"无课程"那份去。
