@@ -153,3 +153,5 @@
 | G-39 | 补播只 1 次/5 分钟不够 + 无效时白等 240 秒 | 2026-11-29 | devlog `2026-11-29-05`，`test_gxks_replay_policy.py` 7 条 |
 
 | G-38 | 做练习不拿账号锁 → 同账号「看视频+做练习」能双开抢浏览器 | 2026-11-29 | devlog `2026-11-29-04`，`test_gxks_account_lock.py` 6 + `test_gxks_work_button_guard.py` 4 |
+
+| G-37 | 补播必然失败：续播 cookie 让重载后 seek 回结尾，一开就 ended | 2026-11-29 | devlog `2026-11-29-04`，`test_gxks_resume_cookie.py` 7 条 |

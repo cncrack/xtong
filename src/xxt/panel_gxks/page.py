@@ -3248,6 +3248,7 @@ function renderSections(state) {
     } catch (e) { /* 找不到就保持原样，不报错 */ }
   }
   SEC_SCROLL_ANCHOR = "";
+}
 
 async function refreshSections() {
   // 带上当前显示的课程 value：B1 之后缓存按课程分开，不带就会写到"无课程"那份去。

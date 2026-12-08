@@ -115,6 +115,7 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 
 | 编号 | 问题一句话 | 修复日期 | 证据 |
 |---|---|---|---|
+| G-49 | **前端 JS 从没做过语法检查** → 漏一个 `}` 整页失效，测试全绿才发现不了 | 2026-12-09 | devlog `2026-12-09-03`，`test_gxks_page_js_syntax.py` 3 条（node --check，**已反向验证**）|
 | G-48 | 我用短字符串锚点插代码 → 插进 `renderAi` 并吃掉它的 `box.innerHTML` → 学习进度整块空白 | 2026-12-09 | devlog `2026-12-09-02`，+5 条作用域测试 |
 | G-47 | 节列表宽屏出横滑条 + 做完练习回顶部要重翻 | 2026-12-09 | devlog `2026-12-09-01`，`test_gxks_sections_scroll_ui.py` 10 条 |
 | G-46 | 做完练习列表不更新（脚本从不回写节缓存）| 2026-12-08 | devlog `2026-12-08-02`，`test_gxks_attempt_record.py` 10 条；实测平台真实成绩 100/100 |
@@ -124,7 +125,6 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 | G-41 | 选 test 却启动林鑫阳（勾选≠选中，`browserLabel` 用 `LABEL`）| 2026-11-30 | devlog `2026-11-30-01`，`test_gxks_browser_label_selection.py` 5 条 |
 | G-42 | 视频 loading 卡死时干等（白等 5 分钟后播放帧消失）| 2026-11-30 | devlog `2026-11-30-01`，`test_gxks_loading_timeout.py` 8 条 |
 | G-40 | 重开一节时续播点在结尾 → 视频一开就 ended、画面不动、学时卡住 | 2026-11-29 | devlog `2026-11-29-06`，`test_gxks_open_section_resume.py` 7 条；**实测 1319 从 32/52 → 54/52 达标** |
-| G-37 | 补播必然失败：续播 cookie 让重载后 seek 回结尾，一开就 ended | 2026-11-29 | devlog `2026-11-29-04`，`test_gxks_resume_cookie.py` 7 条 |
 
 ---
 
