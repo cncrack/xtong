@@ -353,3 +353,66 @@ def test_section_name_truncates():
     i = PAGE.find("table-layout:fixed")
     seg = PAGE[i:i + 2500]
     assert "text-overflow:ellipsis" in seg
+
+
+# ------------------------------------------------- 列宽：不能有遗留覆盖规则
+
+def test_no_last_child_width_override():
+    """节表格**不许**再有 `td:last-child{width:1%}`。
+
+    ⚠ 2026-12-09 这是列宽「改了两次都不生效」的真凶：
+    同一份文件里有**两处** `td:last-child{width:1%}`（我删了上面那处，
+    漏了下面那处）。它位置比列宽规则更靠后 → 把「已完成」区最后一列
+    （练习列）压成 1% → 用户实拍「学时与练习太近、挤在一起」。
+    """
+    import re
+    bad = []
+    for ln, line in enumerate(PAGE.split("\n"), 1):
+        s = line.strip()
+        if s.startswith("/*") or s.startswith("*"):
+            continue
+        if re.search(r"details\.blk[^\n]*last-child\{[^\n]*width:1%", s):
+            bad.append((ln, s[:80]))
+    assert not bad, f"仍有 td:last-child{{width:1%}} 残留（会压扁最后一列）：{bad}"
+
+
+def test_no_first_child_width_auto():
+    """节表格不许再有 `td:first-child{width:auto}` —— 那等于节名列吃掉全部余量。"""
+    import re
+    bad = [ln for ln, line in enumerate(PAGE.split("\n"), 1)
+           if re.search(r"details\.blk[^\n]*first-child\{[^\n]*width:auto",
+                        line.strip()) and not line.strip().startswith("/*")]
+    assert not bad, f"仍有 td:first-child{{width:auto}} 残留：{bad}"
+
+
+def test_no_first_child_min_width():
+    """节表格不许再有 `td:nth-child(1){min-width:180px}` —— 会和百分比列宽打架。"""
+    import re
+    bad = [ln for ln, line in enumerate(PAGE.split("\n"), 1)
+           if re.search(r"details\.blk[^\n]*nth-child\(1\)\{min-width:", line.strip())
+           and not line.strip().startswith("/*")]
+    assert not bad, f"仍有节名列 min-width 残留：{bad}"
+
+
+def test_column_widths_sum_to_100():
+    """两区的列宽百分比必须合计 100%。"""
+    import re
+    for name, prefix in (("待学", "details.blk.todo>.body td:nth-child"),
+                         ("已完成", "details.blk:not(.todo)>.body td:nth-child")):
+        vals = [int(m.group(1)) for m in
+                re.finditer(re.escape(prefix) + r"\(\d+\)\{width:(\d+)%", PAGE)]
+        assert vals, f"{name}区找不到列宽规则"
+        assert sum(vals) == 100, f"{name}区列宽合计 {sum(vals)}%，应为 100%"
+
+
+def test_section_table_text_centered_except_name():
+    """节表格表头与数据居中，但**节名列左对齐**（名字居中会参差不齐）。
+
+    ⚠ 用户 2026-12-09：表头「学时（已学/要求）」右对齐后左边空一大块，
+    视觉上像没对准数据列。改成居中后表头覆盖整列，观感对齐。
+    """
+    assert "details.blk>.body th,details.blk>.body td{text-align:center}" in PAGE
+    # 节名列必须左对齐（优先级更高，在居中规则之后）
+    i_center = PAGE.find("details.blk>.body th,details.blk>.body td{text-align:center}")
+    i_left = PAGE.find("details.blk>.body td:first-child{text-align:left}")
+    assert i_left > i_center, "节名左对齐规则必须在居中规则之后才生效"

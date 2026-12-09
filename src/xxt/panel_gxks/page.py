@@ -545,12 +545,19 @@ th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;verti
    导致「节名只 10 来个字却占 75% 宽、右侧大片空白」（用户实拍）。
    列宽在下方「节列表列宽」段显式给。 */
 details.blk>.body table{table-layout:fixed;width:100%}
-details.blk>.body table td:first-child{width:auto}
+/* ⚠ 2026-12-09 删掉 `td:first-child{width:auto}`：
+   它在 `table-layout:fixed` 下等于「节名列吃掉所有剩余空间」，
+   正好和下方显式列宽规则冲突 —— 用户实拍「节的列还是太宽」就是它。
+   现在节名宽度由下方「节列表列宽」段按百分比指定。 */
 /* 「操作」列按内容宽度（节名列占剩余空间 → 长节名换行时其他列不被挤扁）。
    ⚠ 只约束**最后一列**；早先把「练习」列也按内容宽度，结果它被压窄、
    「可做 #15263」折成两行（2026-11-03 截图）。 */
-details.blk>.body table th:last-child,details.blk>.body table td:last-child{width:1%;
-                                                                     white-space:nowrap}
+/* ⚠ 2026-12-09 删掉 `width:1%`：它会把「已完成」区的练习列（最后一列）
+   压成 1%，即使我加 !important 也导致表头/数据宽度打架（用户实拍
+   「练习列太近、挤在一起」）。宽度交给下方「节列表列宽」段；
+   **只保留 nowrap**（防「做练习」按钮折行）。 */
+details.blk>.body table th:last-child,details.blk>.body table td:last-child{
+  white-space:nowrap}
 /* ============ 节列表列宽（2026-12-09）============
    ⚠ **必须放在上面的 `:last-child{width:1%}` 之后** ——
    那条 `td:last-child{width:1%}` 会覆盖本段任何 width 声明
@@ -564,22 +571,22 @@ details.blk>.body table th:last-child,details.blk>.body table td:last-child{widt
    解决：table-layout:fixed + 显式百分比。 */
 /* 待学区（5 列：节/学时/状态/练习/操作） */
 details.blk.todo>.body th:nth-child(1),
-details.blk.todo>.body td:nth-child(1){width:30%}
+details.blk.todo>.body td:nth-child(1){width:26%}
 details.blk.todo>.body th:nth-child(2),
-details.blk.todo>.body td:nth-child(2){width:15%}
+details.blk.todo>.body td:nth-child(2){width:14%}
 details.blk.todo>.body th:nth-child(3),
-details.blk.todo>.body td:nth-child(3){width:13%}
+details.blk.todo>.body td:nth-child(3){width:12%}
 details.blk.todo>.body th:nth-child(4),
-details.blk.todo>.body td:nth-child(4){width:20%}
+details.blk.todo>.body td:nth-child(4){width:24%}
 details.blk.todo>.body th:nth-child(5),
-details.blk.todo>.body td:nth-child(5){width:22%}
+details.blk.todo>.body td:nth-child(5){width:24%}
 /* 已完成区（3 列：节/学时/练习）—— 练习列含「做练习」按钮，给足 38% */
 details.blk:not(.todo)>.body th:nth-child(1),
-details.blk:not(.todo)>.body td:nth-child(1){width:38%}
+details.blk:not(.todo)>.body td:nth-child(1){width:30%}
 details.blk:not(.todo)>.body th:nth-child(2),
-details.blk:not(.todo)>.body td:nth-child(2){width:20%}
+details.blk:not(.todo)>.body td:nth-child(2){width:18%}
 details.blk:not(.todo)>.body th:nth-child(3),
-details.blk:not(.todo)>.body td:nth-child(3){width:42% !important}
+details.blk:not(.todo)>.body td:nth-child(3){width:52%}
 /* 节名过长时省略号，不撑破固定列宽 */
 details.blk>.body td:nth-child(1){overflow:hidden;text-overflow:ellipsis;
                                   white-space:nowrap}
@@ -592,6 +599,16 @@ details.blk>.body .table-wrap{background:transparent}
 th{color:var(--dim);font-weight:600;font-size:13px;white-space:nowrap}
 th.num{text-align:right}
 td.num{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+/* ⚠ 2026-12-09 用户要求「表头要对应所对的列」：节表格的「学时」表头文字很长
+   （「学时（已学/要求）」9 个字），右对齐后左边空出一大块，视觉上像没对准数据。
+   **只在节表格（details.blk）里**改成居中 —— 账号表格等其它表保持右对齐
+   （数字右对齐便于比较大小，那里列内容都短，不存在这个问题）。 */
+details.blk>.body th.num,
+details.blk>.body td.num{text-align:center}
+details.blk>.body th,details.blk>.body td{text-align:center}
+/* 但「节名」列必须左对齐 —— 名字居中会参差不齐，最难读 */
+details.blk>.body th:first-child,
+details.blk>.body td:first-child{text-align:left}
 tr:last-child td{border-bottom:0}
 /* 表头吸顶：表格裹一层 .table-wrap 才生效，长表格滚动时列名不丢 */
 .table-wrap{overflow:auto;max-height:520px;border:1px solid var(--line);border-radius:8px}
@@ -732,18 +749,24 @@ details.blk>.body .table-wrap table{min-width:0;width:100%;table-layout:fixed}
    节名只有 8~20 字符却占了约 75%，右侧大片空白，学时/练习被挤到最右边。
    改为 `table-layout:fixed` + 显式列宽：宽度按比例固定，不再由内容撑。
 
-   ## 列宽怎么定的（用户 2026-12-09 确认「学时与练习之间太窄」，所以练习列给足）
-   · 待学区 5 列：节 32% / 学时 15% / 状态 13% / 练习 18% / 操作 22%
-   · 已完成区 3 列：节 42% / 学时 18% / 练习 40%（练习列含「做练习」按钮）
+   ## 列宽怎么定的（2026-12-09 按用户反馈两次调整后的**最终值**）
+   · 待学区 5 列：节 26% / 学时 14% / 状态 12% / 练习 24% / 操作 24%
+   · 已完成区 3 列：节 30% / 学时 18% / 练习 52%（练习列含「做练习」按钮）
    ⚠ 用 `:nth-child` 按列序给宽 —— 两区列数不同，靠 `details.blk` 的子类区分不了，
      所以按「第几个 td」适配：3 列时 nth-child(3) 是练习；5 列时 nth-child(3) 是状态。
      两条规则用不同的父级选择器区分（`.blk` = 已完成，`.blk.todo` = 待学）。 */
 /* 列宽规则见下方「节列表列宽」段（必须放在 :last-child 规则之后才生效） */
 /* 行内元素不换行：按钮（做练习/学这节）曾被挤成两行「学这/节」，撑得行距忽高忽低 */
 details.blk>.body td button{white-space:nowrap}
-details.blk>.body td:nth-child(1){min-width:180px}
-/* 「操作」列不换行、给足宽度；节名列允许换行（长节名） */
-details.blk>.body td:last-child{white-space:nowrap;width:1%}
+/* ⚠ 2026-12-09 删掉两条**残留的旧规则**：
+   ① `td:nth-child(1){min-width:180px}` —— 在 `table-layout:fixed` 下会和
+      下方百分比列宽打架（节名列被撑到至少 180px，比例失效）
+   ② `td:last-child{white-space:nowrap;width:1%}` —— **这一条才是列宽一直
+      改不动的真凶**：它位置比上面的列宽规则更靠后，把「已完成」区最后一列
+      （练习列）压成 1%，用户实拍「学时与练习太近」就是它。
+      我上面删过一次同名规则，但文件里还有这一份，漏了。
+   **只保留 nowrap**（防「做练习」按钮折行），宽度交给百分比规则。 */
+details.blk>.body td:last-child{white-space:nowrap}
 /* 行高整齐：单元格垂直居中（原来 top 对齐 + 按钮两行 → 行高参差） */
 details.blk>.body th,details.blk>.body td{vertical-align:middle;padding:7px 6px}
 /* ⚠ 2026-12-09 改：左右 padding 10px -> 6px。4 列共省 32px，
