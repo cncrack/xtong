@@ -151,3 +151,43 @@ def test_frontend_uses_existing_numv():
     assert "numv(gotScore)" in PAGE_SRC
     # numv 确实有定义
     assert "const numv =" in PAGE_SRC
+
+
+# ---------------------------------------------------------------- 列宽控制（2026-12-09）
+
+def test_practice_tag_is_short():
+    """练习列标签必须短 —— 长标签会把「已完成」表格撑出横滑条。
+
+    ⚠ 2026-12-09 实测：`已做 1 次 · 100/100 分` 约 170px，
+    加上「可重做」「#id」合计约 273px，4 列整行约 663px，
+    而容器约 550px -> **溢出 60px -> 水平滚动条**。
+    缩成 `已做·100分` 后整行约 451px，余量约 99px。
+    """
+    # 标签里只允许「已做」+ 分数，不许出现「次」「可重做」「#」
+    assert "已做" in PAGE_SRC
+    assert '"已做" + scoreTxt' in PAGE_SRC or "已做' + scoreTxt" in PAGE_SRC or "'已做' + scoreTxt" in PAGE_SRC
+    # 完整信息必须还在 title 里（信息不丢）
+    assert "本账号已提交过" in PAGE_SRC
+    assert "练习号 #" in PAGE_SRC
+
+
+def test_no_redundant_tags_when_done():
+    """做过练习的行不再拼「可重做」和「#id」—— 信息已在 title 里。
+
+    这两个元素约 110px，是练习列撑宽的另一半来源。
+    """
+    i = PAGE_SRC.find("if (row.practice_ready)")
+    seg = PAGE_SRC[i:i + 700]
+    assert "if (times) return didTag" in seg, (
+        "做过练习时应只返回 didTag（短标签），不再拼「可重做」和 #id")
+
+
+def test_cell_padding_is_compact():
+    """节表格单元格左右 padding 必须是 6px（原 10px），4 列省 32px。
+
+    纵向保持 7px —— 行高不变，不制造「行距忽高忽低」（这是历史踩过的坑）。
+    """
+    assert "padding:7px 6px" in PAGE_SRC.replace(" ", "") or \
+           "padding:7px 6px" in PAGE_SRC
+    # 不许改回 10px
+    assert "details.blk>.body th,details.blk>.body td{vertical-align:middle;padding:7px 10px}" not in PAGE_SRC

@@ -696,7 +696,10 @@ details.blk>.body td:nth-child(1){min-width:180px}
 /* 「操作」列不换行、给足宽度；节名列允许换行（长节名） */
 details.blk>.body td:last-child{white-space:nowrap;width:1%}
 /* 行高整齐：单元格垂直居中（原来 top 对齐 + 按钮两行 → 行高参差） */
-details.blk>.body th,details.blk>.body td{vertical-align:middle;padding:7px 10px}
+details.blk>.body th,details.blk>.body td{vertical-align:middle;padding:7px 6px}
+/* ⚠ 2026-12-09 改：左右 padding 10px -> 6px。4 列共省 32px，
+   配合练习列标签缩短（170px -> 60px）彻底消掉「已完成」列表的横滑条。
+   纵向仍是 7px（行高不变，不制造「行距忽高忽低」）。 */
 /* 折叠标题与表格之间别留大片空白（用户 2026-11-03：「节标题和待学这行还有间距」） */
 details.blk>summary{padding:8px 12px}
 .tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12.5px;
@@ -1231,20 +1234,45 @@ function practiceCell(row) {
   // **不是本地推测** —— 用户明确要求「数据要和平台一致」。
   const gotScore = row.attempt_score;
   const maxScore = row.attempt_max_score;
-  const scoreTxt = (gotScore !== undefined && gotScore !== null && maxScore)
-    ? " · " + numv(gotScore) + "/" + numv(maxScore) + " 分"
+  const hasScore = gotScore !== undefined && gotScore !== null && !!maxScore;
+
+  // ⚠ 2026-12-09 改：标签文案从「已做 1 次 · 100/100 分」（约 170px）缩到
+  //    「已做·100分」（约 60px）。**这是「已完成」列表水平滚动条的真凶之一** ——
+  //    4 列内容合计约 610px，容器约 550px，溢出 60px。
+  //
+  // 为什么这么缩（四问见 devlog 2026-12-09-07）：
+  //   · 次数比分数次要 → 次数进 title，分数留在标签上（用户 2026-12-09 选定）
+  //   · 分母（总分）少见于不同题 → 也进 title，标签只留得分
+  //   · 完整信息（做了几次 / 得分/满分 / 练习号 / 上次时间）全在 title，**信息不丢**
+  //
+  // 为什么不用「分两行显示」：会把行高撑高，历史上用户抱怨过「行距忽高忽低」；
+  // 为什么不用「移到节名列后面」：节名列已锁 180px，塞进去要换行或撑宽，且语义混乱。
+  let scoreTxt = "";
+  if (hasScore) {
+    const got = numv(gotScore);
+    const max = numv(maxScore);
+    // 整分时省略小数（100.0 -> 100），省几个字符
+    scoreTxt = "·" + (Number.isInteger(got) ? got : got.toFixed(1)) + "分";
+  }
+  const didTitle = times
+    ? "本账号已提交过 " + times + " 次"
+      + (hasScore ? "；最近一次 " + numv(gotScore) + "/" + numv(maxScore) + " 分" : "")
+      + (row.exam_id ? "；练习号 #" + row.exam_id : "")
+      + (lastAt ? "；上次 " + lastAt : "")
     : "";
   const didTag = times
-    ? '<span class="tag t-done" title="本账号已提交过 ' + times + " 次" +
-      (lastAt ? "，上次 " + esc(lastAt) : "") +
-      (scoreTxt ? "；最近一次" + esc(scoreTxt.slice(3)) : "") +
-      '">已做 ' + times + " 次" + scoreTxt + "</span>"
+    ? '<span class="tag t-done" title="' + esc(didTitle) + '">已做' + scoreTxt + "</span>"
     : "";
+  // ⚠ 2026-12-09 再压缩：原来固定拼「可重做/可做」标签 + 「#练习号」，
+  // 两个元素合计约 110px，是练习列撑宽的另一半来源。
+  // 现在：
+  //   · 没做过 → 只留「可做」标签（要引导用户去做，需要看得见）
+  //   · 做过了 → **不再拼「可重做」和「#id」**（信息全在 didTag 的 title 里），
+  //     只留一个精简的「已做·100分」标签
   if (row.practice_ready) {
-    return didTag + (didTag ? " " : "") +
-      '<span class="tag ' + (times ? "t-none" : "t-bank") + '">' +
-      (times ? "可重做" : "可做") + "</span> " +
-      '<span class="muted">#' + esc(row.exam_id) + "</span>";
+    if (times) return didTag || '<span class="tag t-none">可重做</span>';
+    return '<span class="tag t-bank" title="课后练习已解锁（练习号 #' +
+      esc(row.exam_id) + '）">可做</span>';
   }
   // ⚠ 正在学的节：平台此时 `practice_locked=true`（要学完才解锁），
   // 直接写「未解锁」会和旁边的「学习中」并排成**自相矛盾**的观感

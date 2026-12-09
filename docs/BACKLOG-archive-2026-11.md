@@ -161,3 +161,10 @@
 | G-42 | 视频 loading 卡死时干等（白等 5 分钟后播放帧消失）| 2026-11-30 | devlog `2026-11-30-01`，`test_gxks_loading_timeout.py` 8 条 |
 
 | G-41 | 选 test 却启动林鑫阳（勾选≠选中，`browserLabel` 用 `LABEL`）| 2026-11-30 | devlog `2026-11-30-01`，`test_gxks_browser_label_selection.py` 5 条 |
+
+
+## 2026-12-08 归档
+
+| 编号 | 问题一句话 | 修复日期 | 证据 |
+|---|---|---|---|
+| G-43 | 节列表整块空白（`secTableHtml` 引用 `state` 但它只是 `load()` 局部变量，全局叫 `STATE`）| 2026-11-30 | devlog `2026-11-30-02`，`test_gxks_frontend_scope.py` 4 条（**已做反向验证**：去掉参数则测试失败）|

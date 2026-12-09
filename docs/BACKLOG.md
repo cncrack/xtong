@@ -115,6 +115,7 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 
 | 编号 | 问题一句话 | 修复日期 | 证据 |
 |---|---|---|---|
+| G-53 | 练习列标签太长（`已做1次·100/100分`+`可重做`+`#id` ≈273px）撑出横滑条 | 2026-12-09 | devlog `2026-12-09-07`，`test_gxks_attempt_record.py` +3 条；**整行 663→451px** |
 | G-52 | `/api/state` 每次 610ms（死端口探测等满 timeout）+ 卡死时无栈可查 | 2026-12-09 | devlog `2026-12-09-06`，`test_gxks_panel_deadlock_guard.py` 20 条；**实测 516→47ms** |
 | G-51 | 水平滚动条（主样式 `min-width:520px` 吃掉了宽屏覆盖 → 昨晚修复从未生效）| 2026-12-09 | devlog `2026-12-09-05`，`test_gxks_sections_scroll_ui.py` +4 条（含「只许 2 条规则」），**已反向验证** |
 | G-50 | 面板反复假死（点按钮无反应/整页空白）：29 个同步端点挤占 40 槽线程池 | 2026-12-09 | devlog `2026-12-09-04`，`test_gxks_panel_deadlock_guard.py` 11 条；扩池 40→100 + 耗时中间件。**真凶待 SLOW 日志确认** |
@@ -124,7 +125,6 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 | G-46 | 做完练习列表不更新（脚本从不回写节缓存）| 2026-12-08 | devlog `2026-12-08-02`，`test_gxks_attempt_record.py` 10 条；实测平台真实成绩 100/100 |
 | G-45 | 选项带引号但 AI 答无引号 → 精确匹配失败 → 整卷停止 | 2026-12-08 | devlog `2026-12-08-01`，`test_gxks_option_text_norm.py` 13 条 |
 | G-44 | 约定靠自觉 → 每次都要用户提醒才遵守 | 2026-11-30 | devlog `2026-11-30-03`，`scripts/preflight.py` + `test_preflight_and_conventions.py` 12 条 |
-| G-43 | 节列表整块空白（`secTableHtml` 引用 `state` 但它只是 `load()` 局部变量，全局叫 `STATE`）| 2026-11-30 | devlog `2026-11-30-02`，`test_gxks_frontend_scope.py` 4 条（**已做反向验证**：去掉参数则测试失败）|
 
 ---
 
