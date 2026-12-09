@@ -157,3 +157,5 @@
 | G-37 | 补播必然失败：续播 cookie 让重载后 seek 回结尾，一开就 ended | 2026-11-29 | devlog `2026-11-29-04`，`test_gxks_resume_cookie.py` 7 条 |
 
 | G-40 | 重开一节时续播点在结尾 → 视频一开就 ended、画面不动、学时卡住 | 2026-11-29 | devlog `2026-11-29-06`，`test_gxks_open_section_resume.py` 7 条；**实测 1319 从 32/52 → 54/52 达标** |
+
+| G-42 | 视频 loading 卡死时干等（白等 5 分钟后播放帧消失）| 2026-11-30 | devlog `2026-11-30-01`，`test_gxks_loading_timeout.py` 8 条 |

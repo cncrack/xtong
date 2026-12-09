@@ -129,17 +129,14 @@ section{grid-column:span 12;background:var(--card);border:1px solid var(--line);
   /* 窄屏节列表也保持滚动条，只是高度与最小宽收窄（仍够横滑看全关键列） */
   details.blk>.body .table-wrap{max-height:50vh}
   details.blk>.body .table-wrap table{min-width:440px}
-  /* ⚠ 2026-12-09 用户实拍：宽屏下「已完成」列表也出现水平滚动条，
-     查看不方便。上面那条 min-width:440px 是为 **375px 窄屏**写的
-     （5 列真的塞不下），但在宽屏也生效 → 表格被强制拉宽 → 横滑条。
-     宽屏 5 列完全排得下，不该横滑，所以这里反向覆盖回自适应。
-     **不删原规则**：窄屏（≤760px）行为保持不变，符合 AGENTS 手机端约定。 */
-  @media (min-width:761px){
-    details.blk>.body .table-wrap table{min-width:0;width:100%}
-    /* 节名可能较长：给它弹性空间，别把「学时/练习」列挤没了 */
-    details.blk>.body .table-wrap th:first-child,
-    details.blk>.body .table-wrap td:first-child{min-width:180px}
-  }
+  /* ⚠ 2026-12-09 教训：这里曾经加过一个 `@media (min-width:761px)` 块想
+     覆盖 `min-width:520px`，**但覆盖失败了** —— 那条 520px 写在主样式里
+     （文件更靠后的 L684），同优先级后者优先，反向覆盖被它吃掉。
+     所以修复改到主样式那条本身（见 L684 附近注释），这里不再重复定义。
+
+     窄屏节表格的保底宽度由上面 L131 的 `min-width:440px` 负责；
+     宽屏走主样式的 `min-width:0;width:100%` 自适应。
+     节名第一列的 180px 保底在主样式里已有（td:nth-child(1)），无需重复。 */
   /* TAB 条：可横向滑动，不换行 */
   .pagetabs{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
   .pagetabs button{padding:7px 14px;font-size:13px}
@@ -681,7 +678,18 @@ details.blk>summary .sum{margin-left:auto;color:var(--dim);font-size:13px}
 details.blk>.body{padding:0 10px 10px}
 details.blk>.body .table-wrap{max-height:min(52vh,420px);overflow:auto;
                                 border:0;border-radius:0}
-details.blk>.body .table-wrap table{min-width:520px}
+/* ⚠ 2026-12-09 改：原来是 `min-width:520px`，**这就是「已完成」列表出现水平滚动条的真凶**。
+   `
+   覆盖顺序问题：我昨晚在窄屏 @media 区（L137-142）加了 `min-width:0` 想覆盖它，
+   但**这条在主样式里、位置更靠后，CSS 同优先级后者优先** → 我的覆盖被它吃掉，
+   所以昨晚那次修改**从来没生效**（用户今天仍在报横滑条）。
+
+   现在从源头改：主样式给自适应，窄屏保底交给 `@media (max-width:760px)`
+   里的 `min-width:440px`（L131）。
+   分工由此清晰：
+     宽屏(≥761px) → min-width:0 + width:100%  自适应铺满，无横滑
+     窄屏(≤760px) → min-width:440px           仍可横滑（AGENTS 375px 要求） */
+details.blk>.body .table-wrap table{min-width:0;width:100%}
 /* 行内元素不换行：按钮（做练习/学这节）曾被挤成两行「学这/节」，撑得行距忽高忽低 */
 details.blk>.body td button{white-space:nowrap}
 details.blk>.body td:nth-child(1){min-width:180px}

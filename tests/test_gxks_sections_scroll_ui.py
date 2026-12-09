@@ -64,21 +64,74 @@ def test_narrow_screen_keeps_min_width():
     assert "details.blk>.body .table-wrap table{min-width:440px}" in PAGE
 
 
-def test_wide_screen_removes_min_width():
-    """宽屏必须覆盖回自适应，否则出横滑条。"""
-    # 找到 min-width:761px 那段
-    i = PAGE.find("@media (min-width:761px)")
-    assert i > 0, "找不到宽屏断点"
-    seg = PAGE[i:i + 600]
-    assert "min-width:0" in seg
-    assert "width:100%" in seg
+def _section_table_min_widths() -> list[tuple[int, str | None, str]]:
+    """列出节表格所有 `min-width` 规则：(行号, 所在@media条件或None, 规则文本)。
+
+    ⚠ 这个辅助函数是 2026-12-09 事故的产物：
+    当时我只 grep 了 `min-width:440px` 一条，以为加个宽屏 @media 覆盖就行，
+    **但没扫全部 min-width 声明** —— 主样式里还有 `min-width:520px`，
+    位置更靠后，把我的覆盖吃掉了。修复因此**从未生效**。
+    """
+    import re as _re
+    lines = PAGE.split("\n")
+
+    def media_of(line_no: int) -> str | None:
+        depth = 0
+        for i in range(line_no - 1, -1, -1):
+            l = lines[i]
+            depth += l.count("}") - l.count("{")
+            if "@media" in l and depth < 0:
+                return l.strip()
+        return None
+
+    out = []
+    for i, l in enumerate(lines, 1):
+        if _re.search(r"details\.blk.*table.*min-width", l):
+            out.append((i, media_of(i), l.strip()))
+    return out
 
 
-def test_first_column_has_flex_space():
-    """节名列要给弹性宽度，否则宽屏下被挤成竖条。"""
-    i = PAGE.find("@media (min-width:761px)")
-    seg = PAGE[i:i + 600]
-    assert "th:first-child" in seg or "td:first-child" in seg
+def test_wide_screen_has_no_min_width():
+    """**主样式**（不在任何 @media 里）不许给节表格设死 min-width。
+
+    ⚠ 2026-12-09 真凶：主样式有 `min-width:520px`，位置比宽屏 @media 更靠后，
+    同优先级后者优先 —— 所以宽屏下表格被强制撑到 520px，容器不够宽就出横滑条。
+    """
+    rules = _section_table_min_widths()
+    main_rules = [r for r in rules if r[1] is None]
+    assert main_rules, "找不到主样式里的节表格 min-width 规则"
+    for line_no, _media, text in main_rules:
+        assert "min-width:0" in text.replace(" ", ""), (
+            f"L{line_no} 主样式仍在设死宽度（{text}）—— "
+            "它会覆盖宽屏自适应，导致水平滚动条")
+
+
+def test_narrow_screen_keeps_min_width():
+    """窄屏（≤760px）必须保留 min-width 保底 —— AGENTS 要求 375px 可用。"""
+    rules = _section_table_min_widths()
+    narrow = [r for r in rules if r[1] and "max-width:760px" in (r[1] or "")]
+    assert narrow, "找不到窄屏 media 下的节表格 min-width 规则"
+    assert any("min-width:440px" in r[2].replace(" ", "") or
+               "min-width:4" in r[2].replace(" ", "") for r in narrow), (
+        "窄屏保底宽度不见了 —— 375px 下表格会被压扁")
+
+
+def test_no_duplicate_override_media_block():
+    """不许再靠「后写的 @media 反向覆盖」——2026-12-09 就是这么失败的。
+
+    当时加了 `@media (min-width:761px)` 覆盖主样式，但主样式在更后面，覆盖无效。
+    现在只保留两处定义（窄屏保底 + 主样式自适应），多一处就是新的隐患。
+    """
+    rules = _section_table_min_widths()
+    assert len(rules) == 2, (
+        f"节表格 min-width 规则应只有 2 条（窄屏保底 + 主样式自适应），"
+        f"实际 {len(rules)} 条：{[(r[0], r[1]) for r in rules]}")
+
+
+def test_first_column_width_protected():
+    """节名列要有最小宽度，否则宽屏自适应后会被挤成竖条。"""
+    assert "td:nth-child(1){min-width:180px}" in PAGE.replace(" ", "") or \
+           "td:nth-child(1){min-width:180px}" in PAGE
 
 
 # ---------------------------------------------------------------- 问题 2：定位
