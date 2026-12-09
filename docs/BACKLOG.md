@@ -115,6 +115,7 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 
 | 编号 | 问题一句话 | 修复日期 | 证据 |
 |---|---|---|---|
+| G-60 | 面板开关仍不生效：脚本调用 `app.py` 的私有函数 `_db_path`，`except` 静默吞掉 NameError | 2026-12-10 | devlog `2026-12-10-03`，`test_gxks_work_panel_switch_read.py` 6 条 |
 | G-59 | 面板开关「保存后没生效」—— 加配置键漏了 `save()` 写入分支和 `load()` 转换分支 | 2026-12-10 | devlog `2026-12-10-02`，`test_gxks_panel_settings_branches.py` 5 条（含「每个键必须有 save/load 分支」钉死）|
 | G-58 | 自动交卷只能在 toml/命令行配置，面板无开关（脚本读侧漏了 DB） | 2026-12-10 | devlog `2026-12-10-01`，`test_gxks_auto_submit_panel_switch.py` 10 条 |
 | G-57 | 课后练习条件自动交卷（修了"门禁在交卷之后"的顺序 bug + confirm 静默失败）+ 交卷后自动回列表 | 2026-12-09 | devlog `2026-12-09-11`，`test_gxks_auto_submit.py` 14 条；1668 全绿 |
@@ -124,7 +125,6 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 | G-53 | 练习列标签太长（`已做1次·100/100分`+`可重做`+`#id` ≈273px）撑出横滑条 | 2026-12-09 | devlog `2026-12-09-07`，`test_gxks_attempt_record.py` +3 条；**整行 663→451px** |
 | G-52 | `/api/state` 每次 610ms（死端口探测等满 timeout）+ 卡死时无栈可查 | 2026-12-09 | devlog `2026-12-09-06`，`test_gxks_panel_deadlock_guard.py` 20 条；**实测 516→47ms** |
 | G-51 | 水平滚动条（主样式 `min-width:520px` 吃掉了宽屏覆盖 → 昨晚修复从未生效）| 2026-12-09 | devlog `2026-12-09-05`，`test_gxks_sections_scroll_ui.py` +4 条（含「只许 2 条规则」），**已反向验证** |
-| G-50 | 面板反复假死（点按钮无反应/整页空白）：29 个同步端点挤占 40 槽线程池 | 2026-12-09 | devlog `2026-12-09-04`，`test_gxks_panel_deadlock_guard.py` 11 条；扩池 40→100 + 耗时中间件。**真凶待 SLOW 日志确认** |
 
 ---
 

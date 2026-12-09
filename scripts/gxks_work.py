@@ -712,11 +712,23 @@ def main() -> int:
     #
     # 与 `panel.reload` 同一套处理：DB 有值就用 DB 的，没有才回落到 toml。
     # ⚠ **不需要重启**：脚本每次运行都重新读，存进 DB 后下次直接生效。
+    # ⚠ 2026-12-10 修的真 bug：这里原来写 `_db_path(settings)` ——
+    # `_db_path` 是 **app.py** 里的函数，本文件既没定义也没导入，一执行
+    # 就 NameError，被 except 吞掉 -> `_db_auto=None` -> **面板存的开关
+    # 永远读不到，静默回落到 toml（默认 False）**。表现：用户勾了开关、
+    # 保存也说成功，做练习却不自动交。
+    # 修复：① 用本文件已有的 `settings.data_dir` 构造路径（与面板同库）；
+    #       ② 失败时打印警告，不再静默吞错。
     try:
         from xxt.store import gxks_panel_settings as _gps
-        _db_auto = _gps.load(_db_path(settings)).get("auto_submit")
-    except Exception:                                     # noqa: BLE001
+        _db_auto = _gps.load(settings.data_dir / "gxks_questions.db").get("auto_submit")
+    except Exception as exc:                               # noqa: BLE001
+        # ⚠ **必须在这里给 `_db_auto` 赋 None**：如果只打日志不赋值，
+        # 后面 `if _db_auto is not None:` 会抛 NameError（2026-12-10 第一版
+        # 修复时漏了，被测试抓到）。
         _db_auto = None
+        print(f"[WARN] 读面板 auto_submit 失败，回落到配置值：")
+        print(f"        {type(exc).__name__}: {exc}")
     if _db_auto is not None:
         do_submit = bool(_db_auto)
     if mode == "owner":
