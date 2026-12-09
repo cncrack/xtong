@@ -632,6 +632,7 @@ def wait_graded(page: Any, *, timeout_ms: int = 60_000) -> dict:
             url = page.url or ""
         except Exception:                                  # noqa: BLE001
             url = ""
+        # ① 已经是判分页
         if _REVIEW_URL_RE.search(url):
             # URL 已是对的结果页还不够：等文档就绪，避免拿到骨架
             try:
@@ -640,6 +641,34 @@ def wait_graded(page: Any, *, timeout_ms: int = 60_000) -> dict:
                 pass
             return {"url": url, "html": page.content() or "",
                     "title": (page.title() or "")}
+
+        # ② **停在交卷成功页（ExamMessage.aspx）→ 主动跳到判分页**
+        #
+        # ⚠ 2026-12-10 修的真 bug：这里原来**只认 `viewExam.aspx`**。
+        # 但平台交卷后的实际行为是**停在 `ExamMessage.aspx`（交卷成功页）**，
+        # **不会自动跳**判分页 —— 只有用户点「查看答卷」按钮才会跳
+        # （抓到的按钮源码：`viewExam.aspx?ExamID=<Tk_Cl_Id>&Clerk_kscj_ID=<Clerk_Kscj_Id>`）。
+        #
+        # 所以脚本一直等不到 `viewExam`，**等到超时报错**：
+        # 表现就是用户实测的「自动提交后停留在交卷页面很久，
+        # 回到列表后已完成列表不更新（没成绩、没入库）」。
+        #
+        # ⚠ 这是 2026-11-28 同类坑的重演（那次「自动检测只认 viewexam」
+        # 导致交卷成功却检测不到）。已加测试钉死：两个 URL 都要认。
+        if "ExamMessage.aspx" in url:
+            m_id = re.search(r"[?&]Tk_Cl_Id=(\d+)", url)
+            m_clerk = re.search(r"[?&]Clerk_Kscj_Id=(\d+)", url)
+            if m_id and m_clerk:
+                base = url.split("ExamMessage.aspx")[0]
+                view_url = (base + "viewExam.aspx?ExamID=" + m_id.group(1)
+                            + "&Clerk_kscj_ID=" + m_clerk.group(1))
+                try:
+                    print(f"      交卷成功页已出现，主动跳到判分页…")
+                    page.goto(view_url, wait_until="domcontentloaded",
+                              timeout=20_000)
+                except Exception:                          # noqa: BLE001
+                    pass
+                continue
         page.wait_for_timeout(POLL_MS)
     raise WorkError("structure", "交卷后没等到判分页（viewExam.aspx）："
                                  "可能没交成功，或平台改版了跳转路径")
