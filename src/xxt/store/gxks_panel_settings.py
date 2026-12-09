@@ -132,6 +132,17 @@ def load(db_path: Path) -> dict[str, Any]:
                 continue
             if name == "reload":
                 out[name] = raw.strip().lower() in ("1", "true", "yes", "on")
+            elif name == "auto_submit":
+                # ⚠ 2026-12-10 修的真 bug：漏了这个分支。
+                #
+                # 加配置键要改**四处**：`DEFAULTS`、`save()` 写入分支、
+                # **`load()` 转换分支**、保存接口白名单。我只改了三处，
+                # 漏了这里 —— 结果 `save()` 把 "true" 写进 DB，`load()`
+                # 读到了但**没有分支做布尔转换**，`out[name]` 保持 DEFAULTS
+                # 里的 False。表现：面板保存说成功，重启后开关还是关的。
+                #
+                # 转换规则与 reload 完全一致（布尔值）。
+                out[name] = raw.strip().lower() in ("1", "true", "yes", "on")
             elif name == "poll_seconds":
                 try:
                     out[name] = max(1, min(60, int(raw)))
@@ -263,6 +274,17 @@ def save(db_path: Path, items: dict[str, Any]) -> dict[str, Any]:
             except (TypeError, ValueError):
                 s_n = int(DEFAULTS["sections_per_run"])
             _write(conn, PREFIX + "sections_per_run", str(s_n))
+        # ⚠ 2026-12-10 修的真 bug：`auto_submit` 加了 DEFAULTS、加了保存接口白名单，
+        # **但漏了这里这个写入分支** → 前端提交了、接口说"已保存"、`saved_keys`
+        # 也回了，可 DB 里根本没写（`save()` 回包走 `load()`，值还是默认 False）。
+        # 现象正是用户实测的「面板上设了开关、保存也提示成功，做练习却不自动交」。
+        #
+        # ⚠ **加新键必须改三处**（DEFAULTS + save() 写入分支 + 保存接口白名单），
+        # 少一处就是「改了没效果」的静默坑。已加测试 `test_all_defaults_have_save_branch`
+        # 钉死 —— 遍历 DEFAULTS 逐个检查分支，漏一个立刻红。
+        if "auto_submit" in items:
+            _write(conn, PREFIX + "auto_submit",
+                   "true" if items["auto_submit"] else "false")
         conn.commit()
     except sqlite3.Error:
         pass

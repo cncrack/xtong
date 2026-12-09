@@ -115,6 +115,7 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 
 | 编号 | 问题一句话 | 修复日期 | 证据 |
 |---|---|---|---|
+| G-59 | 面板开关「保存后没生效」—— 加配置键漏了 `save()` 写入分支和 `load()` 转换分支 | 2026-12-10 | devlog `2026-12-10-02`，`test_gxks_panel_settings_branches.py` 5 条（含「每个键必须有 save/load 分支」钉死）|
 | G-58 | 自动交卷只能在 toml/命令行配置，面板无开关（脚本读侧漏了 DB） | 2026-12-10 | devlog `2026-12-10-01`，`test_gxks_auto_submit_panel_switch.py` 10 条 |
 | G-57 | 课后练习条件自动交卷（修了"门禁在交卷之后"的顺序 bug + confirm 静默失败）+ 交卷后自动回列表 | 2026-12-09 | devlog `2026-12-09-11`，`test_gxks_auto_submit.py` 14 条；1668 全绿 |
 | G-56 | 列宽改了两次不生效（文件里**两处** `td:last-child{width:1%}`，只删了一处）+ 表头右对齐显错位 | 2026-12-09 | devlog `2026-12-09-10`，`test_gxks_sections_scroll_ui.py` +5 条（含「不许有 last-child width 覆盖」「合计=100%」）|
@@ -124,7 +125,6 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 | G-52 | `/api/state` 每次 610ms（死端口探测等满 timeout）+ 卡死时无栈可查 | 2026-12-09 | devlog `2026-12-09-06`，`test_gxks_panel_deadlock_guard.py` 20 条；**实测 516→47ms** |
 | G-51 | 水平滚动条（主样式 `min-width:520px` 吃掉了宽屏覆盖 → 昨晚修复从未生效）| 2026-12-09 | devlog `2026-12-09-05`，`test_gxks_sections_scroll_ui.py` +4 条（含「只许 2 条规则」），**已反向验证** |
 | G-50 | 面板反复假死（点按钮无反应/整页空白）：29 个同步端点挤占 40 槽线程池 | 2026-12-09 | devlog `2026-12-09-04`，`test_gxks_panel_deadlock_guard.py` 11 条；扩池 40→100 + 耗时中间件。**真凶待 SLOW 日志确认** |
-| G-49 | **前端 JS 从没做过语法检查** → 漏一个 `}` 整页失效，测试全绿才发现不了 | 2026-12-09 | devlog `2026-12-09-03`，`test_gxks_page_js_syntax.py` 3 条（node --check，**已反向验证**）|
 
 ---
 
