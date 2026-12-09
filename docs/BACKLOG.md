@@ -115,6 +115,7 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 
 | 编号 | 问题一句话 | 修复日期 | 证据 |
 |---|---|---|---|
+| G-62 | 自动交卷入库报「缺少 exam_start_id」—— 自动交卷路径调用 `parse_review_online` 漏传参数（与人工复核路径口径不一致）| 2026-12-10 | devlog `2026-12-10-05`，`test_gxks_parse_review_callers.py` 4 条 |
 | G-61 | 自动交卷后停在交卷页很久、列表不更新 —— `wait_graded` 只认 viewExam，平台实际停在 ExamMessage 不自动跳 | 2026-12-10 | devlog `2026-12-10-04`，`test_gxks_wait_graded_exammessage.py` 7 条 |
 | G-60 | 面板开关仍不生效：脚本调用 `app.py` 的私有函数 `_db_path`，`except` 静默吞掉 NameError | 2026-12-10 | devlog `2026-12-10-03`，`test_gxks_work_panel_switch_read.py` 6 条 |
 | G-59 | 面板开关「保存后没生效」—— 加配置键漏了 `save()` 写入分支和 `load()` 转换分支 | 2026-12-10 | devlog `2026-12-10-02`，`test_gxks_panel_settings_branches.py` 5 条（含「每个键必须有 save/load 分支」钉死）|
@@ -124,7 +125,6 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 | G-55 | 已完成区「做练习」按钮消失（我把操作列删了，按钮就在那列）+ 列宽 auto 致节名列过宽 | 2026-12-09 | devlog `2026-12-09-09`，`test_gxks_sections_scroll_ui.py` +5 条 |
 | G-54 | 横滑条**根治**：待学/已完成两区并排每区仅 550px，5 列必然溢出 → 改上下排列（每区 1100px）| 2026-12-09 | devlog `2026-12-09-08`，`test_gxks_sections_scroll_ui.py` +3 条；**推翻 2026-10-31「并排」旧设计** |
 | G-53 | 练习列标签太长（`已做1次·100/100分`+`可重做`+`#id` ≈273px）撑出横滑条 | 2026-12-09 | devlog `2026-12-09-07`，`test_gxks_attempt_record.py` +3 条；**整行 663→451px** |
-| G-52 | `/api/state` 每次 610ms（死端口探测等满 timeout）+ 卡死时无栈可查 | 2026-12-09 | devlog `2026-12-09-06`，`test_gxks_panel_deadlock_guard.py` 20 条；**实测 516→47ms** |
 
 ---
 

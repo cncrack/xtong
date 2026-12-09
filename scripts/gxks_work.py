@@ -926,7 +926,22 @@ def main() -> int:
                             exercise_id=args.exercise_id,
                             section_id=args.section_id,
                             section_name=args.section_name,
-                            start_time="")
+                            # ⚠ 2026-12-10 修的真 bug：这里原来只传 `start_time=""`，
+                            # **漏了 `exam_start_id`**。
+                            #
+                            # `parse_review_online` 的 `exam_start_id` 虽标注可选，
+                            # 但内部校验要求**判分页的 Clerk_kscj_ID 必须对应本次
+                            # 作答的 ExamStartId**，否则抛
+                            # `ValueError: 缺少 exam_start_id`。
+                            #
+                            # 用户实测：自动交卷成功、判分页也拿到了，但入库报错
+                            # 「判分页入库未完成：ValueError: 缺少 exam_start_id」
+                            # -> 没成绩 -> 已完成列表不显示「已做·100分」。
+                            #
+                            # ⚠ **两处调用口径不一致**：`_await_confirm_and_reclaim`
+                            # （人工复核路径）传了 exam_start_id，这里（自动交卷）没传。
+                            exam_start_id=exam_start_id,
+                            start_time=exam_start_time)
                         saved = gxks_questions.import_bundle(db, graded_bundle)
                         print(f"      入库 {'新增' if saved.get('inserted') else '已存在'} "
                               f"{saved.get('questions')} 题"
