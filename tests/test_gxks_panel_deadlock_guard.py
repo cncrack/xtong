@@ -165,3 +165,99 @@ def test_docstring_explains_why_not_async():
     seg = APP[i:i + 2500]
     assert "async" in seg
     assert "阻塞事件循环" in seg or "阻塞" in seg
+
+
+# ---------------------------------------------------------------- 快速端口探活
+
+def test_port_alive_has_tcp_precheck():
+    """`port_alive` 必须先做极短 TCP 预检，死端口不许等满 HTTP timeout。
+
+    ⚠ 2026-12-09 实测：7 个账号端口里 6 个是死的，每个死端口等满 0.5 秒
+    -> `/api/state` 每次 610~641ms -> 前端 4 秒轮询大量耗时在这 -> 线程池被占 -> 假死。
+
+    改法：`connect_ex` 预检（50ms）；死端口立刻返回，活端口再发 HTTP。
+    实测 516ms -> 47~63ms（快约 9 倍）。
+    """
+    from pathlib import Path
+    chrome = (Path(__file__).resolve().parents[1] / "src" / "xxt" / "adapters"
+              / "gxks" / "chrome.py").read_text(encoding="utf-8")
+    assert "connect_ex" in chrome, "port_alive 没有 TCP 预检"
+    assert "_PRECHECK_SECONDS" in chrome
+    # 预检超时必须远小于 HTTP timeout（否则失去意义）
+    import re
+    m = re.search(r"_PRECHECK_SECONDS\s*=\s*([\d.]+)", chrome)
+    assert m and float(m.group(1)) <= 0.1, "预检超时应 <= 0.1 秒"
+
+
+def test_port_alive_precheck_is_optional():
+    """预检本身失败时不许直接判死，要走原来的 HTTP 路（兼容异常环境）。"""
+    from pathlib import Path
+    chrome = (Path(__file__).resolve().parents[1] / "src" / "xxt" / "adapters"
+              / "gxks" / "chrome.py").read_text(encoding="utf-8")
+    i = chrome.find("_PRECHECK_SECONDS")
+    seg = chrome[i:i + 1200]
+    assert "except Exception" in seg, "预检没有兜底"
+
+
+def test_ports_alive_still_parallel():
+    """并发探活不许退化成串行（否则账号多时线性变慢）。"""
+    from pathlib import Path
+    chrome = (Path(__file__).resolve().parents[1] / "src" / "xxt" / "adapters"
+              / "gxks" / "chrome.py").read_text(encoding="utf-8")
+    assert "ThreadPoolExecutor" in chrome
+
+
+# ---------------------------------------------------------------- 卡死自动抓栈
+
+def test_watchdog_exists():
+    """必须有看门狗：卡死时自动 dump 线程栈。"""
+    assert "_start_watchdog" in APP
+    assert "panel-watchdog" in APP
+    assert "daemon=True" in APP
+
+
+def test_stall_threshold_and_keep():
+    """阈值与保留份数必须明确（会累积的东西要设上限）。"""
+    assert "STALL_SECONDS = 60" in APP
+    assert "STALL_KEEP = 5" in APP
+    assert "WATCH_INTERVAL = 5" in APP
+
+
+def test_uses_dump_traceback_not_later():
+    """必须用 `dump_traceback(file=)`，**不能用 `dump_traceback_later`**。
+
+    ⚠ 后者设计是超时后 dump + **abort 进程** —— 面板会直接死掉，
+    而我们要的是「只观测、不干预」。
+    """
+    assert "faulthandler.dump_traceback(" in APP
+    # ⚠ 不能简单查 `"dump_traceback_later" not in APP` ——
+    # 注释里就解释了「为什么不用它」，那也算命中（我第一版就这么假失败）。
+    # 只查**真实的调用语句**：`dump_traceback_later(` 后跟参数的形式。
+    bad_calls = [l for l in APP.split("\n")
+                 if "dump_traceback_later(" in l
+                 and not l.strip().startswith("#")]
+    assert not bad_calls, (
+        f"不许调用 dump_traceback_later（会 abort 进程）：{bad_calls[:2]}")
+
+
+def test_slow_paths_have_relaxed_limits():
+    """已知「正常就很慢」的请求要放宽阈值，否则每次都误报卡死。"""
+    assert "_SLOW_PATH_OK" in APP
+    for p in ("/api/sections/refresh", "/api/ai/test"):
+        assert p in APP, f"{p} 没登记慢请求放宽值"
+
+
+def test_watchdog_rotates_dumps():
+    """dump 文件要轮转，不许无限增长。"""
+    assert "STALL_KEEP" in APP
+    i = APP.find("def _dump_stall")
+    seg = APP[i:i + 2500]
+    assert "glob(\"stall_*.txt\")" in seg or "stall_*.txt" in seg
+    assert "unlink" in seg
+
+
+def test_watchdog_survives_its_own_errors():
+    """看门狗自己抛异常不许把线程搞死（否则以后就不抓了）。"""
+    i = APP.find("def _start_watchdog")
+    seg = APP[i:i + 2500]
+    assert "except Exception" in seg

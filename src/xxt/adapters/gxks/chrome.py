@@ -119,6 +119,38 @@ def port_alive(port: int, *, timeout: float = 0.5) -> bool:
        所以单次探测最坏就是**一个 timeout**，默认取 0.5 秒
        （活着的 CDP 端口在本机是 0.0ms 握手 + 几十 ms 响应，0.5s 足够宽松）。
     """
+    # ===== 先做一次极短的 TCP 预检（2026-12-09 加）=====
+    #
+    # ## 为什么加
+    #
+    # 2026-12-09 实测：面板 `/api/state` 每次 **610~641ms**，根因就在本函数 ——
+    # 7 个账号端口里 6 个是死的（Chrome 没开），每个死端口要等满 `timeout=0.5s`
+    # （回环包被防火墙规则丢弃，不会快速 RST，见上面 ②）。
+    # 面板每 4 秒轮询一次，多个标签页叠加 → 大量请求耗在这 500ms 纯等待上
+    # → 线程池槽位被长期占用 → 用户看到「面板假死 / 转圈圈」。
+    #
+    # ## 为什么预检能快
+    #
+    # `connect_ex` 只做 TCP 握手（不发 HTTP）：
+    #   · 活端口：本机握手 <1ms，**立刻返回 0**
+    #   · 死端口：同样会被丢包，但预检超时只有 **50ms**（不是 500ms）
+    # 死端口因此快 10 倍；活端口多付出的代价是 <1ms。
+    #
+    # 预检通过后再发原来的 HTTP 请求（CDP 要确认 `/json/version` 真的回 200，
+    # 光端口开着可能是别的程序占着）。
+    _PRECHECK_SECONDS = 0.05
+    try:
+        import socket
+        _sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        _sock.settimeout(_PRECHECK_SECONDS)
+        try:
+            if _sock.connect_ex(("127.0.0.1", int(port))) != 0:
+                return False          # 端口没开，立刻返回（不等 HTTP timeout）
+        finally:
+            _sock.close()
+    except Exception:                                      # noqa: BLE001
+        pass                          # 预检本身失败就当没预检，走原来的路
+
     try:
         with _DIRECT.open(f"http://127.0.0.1:{int(port)}/json/version",
                           timeout=timeout) as resp:

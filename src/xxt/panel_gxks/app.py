@@ -229,6 +229,42 @@ def _chrome_task_state(label: str) -> dict[str, Any]:
 # 订阅者用 `queue.Queue` 收集，FastAPI 的 `StreamingResponse` 逐条吐出去。
 _EVENTS: set[queue.Queue] = set()
 _EVENTS_LOCK = threading.Lock()
+
+# ===== 面板卡死检测（2026-12-09：用户要求「卡死时自动抓日志」）=====
+#
+# ## 为什么需要
+#
+# 2026-12-09 两次面板假死（点按钮没反应 / 整页空白 / 强刷转圈），
+# 我只能靠「线程数只剩 2、CPU 不涨、请求超时」这些**外部现象倒推**，
+# 拿不到「卡在哪个函数的哪一行」。每次排查都靠猜，效率极低。
+#
+# ## 做法
+#
+# ① **心跳**：每个 HTTP 请求进来时更新时间戳 `_TICK["at"]` 并记下路径与开始时刻；
+# ② **看门狗**：独立守护线程每 5 秒检查一次，发现「某个请求跑了很久没结束」
+#    或「心跳停摆」→ 立即把所有线程的调用栈 dump 到 `data/debug/stall_<时间>.txt`。
+#
+# ⚠ **不能用 `faulthandler.dump_traceback_later`**：它超时后会 **abort 进程**
+# （设计如此），面板会直接死掉 —— 而我们要的是「只观测、不干预」。
+# 所以自己起线程调 `faulthandler.dump_traceback(file=...)`，它只写栈不杀进程。
+_TICK: dict[str, Any] = {"at": time.monotonic(), "path": "", "since": 0.0}
+_TICK_LOCK = threading.Lock()
+
+#: 单个请求超过这么多秒还没结束 = 疑似卡死（`/api/sections/refresh` 正常要 60 秒，
+#: 所以阈值必须比它大；用户 09:15 确认按 60 秒判）。
+STALL_SECONDS = 60
+#: 心跳检查间隔
+WATCH_INTERVAL = 5
+#: dump 文件保留份数（每次卡死一份，旧的自动删）
+STALL_KEEP = 5
+#: 已知道「正常就是很慢」的请求，放宽阈值（路径 -> 秒）
+_SLOW_PATH_OK = {
+    "/api/sections/refresh": 180,      # 读整个课程，实测约 60 秒
+    "/api/ai/test": 90,                # 等 LLM
+    "/api/session/relogin": 90,        # 等验证码
+    "/api/browser/start": 120,         # 拉 Chrome + 注登录态
+    "/api/study/start-with-browser": 120,
+}
 _WATCH_THREAD: threading.Thread | None = None
 
 
@@ -1969,6 +2005,91 @@ def _db_path(settings: Settings) -> Path:
     return settings.data_dir / "gxks_questions.db"
 
 
+def _dump_stall(debug_dir: Path, reason: str, path: str, elapsed: float) -> Path:
+    """把所有线程的调用栈写到 `data/debug/stall_<时间>.txt`。
+
+    ⚠ 用 `faulthandler.dump_traceback(file=...)`（只写不杀），
+    **不是** `dump_traceback_later`（后者超时会 abort 进程）。
+
+    只保留最近 `STALL_KEEP` 份，旧的自动删 —— 防止文件无限增长
+    （AGENTS 要求「会累积的东西要估增速」，这里定了明确上限）。
+    """
+    from datetime import datetime
+    debug_dir = Path(debug_dir)
+    debug_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    f = debug_dir / f"stall_{stamp}.txt"
+    try:
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write(f"面板卡死检测 {datetime.now():%Y-%m-%d %H:%M:%S}\n")
+            fh.write(f"判定原因：{reason}\n")
+            fh.write(f"卡住的请求：{path or '(无在跑请求，心跳停摆)'}\n")
+            fh.write(f"已持续：{elapsed:.0f} 秒\n")
+            fh.write(f"进程 pid={os.getpid()} 线程数={threading.active_count()}\n")
+            fh.write("-" * 60 + "\n所有线程调用栈：\n")
+            fh.flush()
+            import faulthandler
+            faulthandler.dump_traceback(file=fh, all_threads=True)
+            # 附带当前在跑的请求列表（看是不是堆积）
+            fh.write("-" * 60 + "\n")
+            fh.write(f"在跑请求：{_TICK.get('path') or '(无)'}\n")
+    except Exception as exc:                              # noqa: BLE001
+        print(f"[WARN] 写卡死 dump 失败：{type(exc).__name__}: {exc}")
+        return f
+
+    # 轮转：只保留最近 STALL_KEEP 份
+    try:
+        olds = sorted(debug_dir.glob("stall_*.txt"))
+        for old in olds[:-STALL_KEEP]:
+            old.unlink(missing_ok=True)
+    except Exception:                                     # noqa: BLE001
+        pass
+    return f
+
+
+def _start_watchdog(debug_dir: Path) -> threading.Thread:
+    """启动看门狗守护线程：请求卡太久 / 心跳停摆 -> dump 栈。
+
+    判据（2026-12-09 用户确认按 60 秒）：
+      · 有请求在跑，且已跑超 `STALL_SECONDS`（慢请求按其放宽值）
+      · 或没有请求在跑但心跳停摆超 `STALL_SECONDS`
+    → 写一份 dump，且**同一轮卡死只写一次**（避免每 5 秒刷一个文件）。
+    """
+    debug_dir = Path(debug_dir)
+
+    def _loop() -> None:
+        dumped_for = ""                    # 本轮已 dump 的标记，避免重复写
+        while True:
+            try:
+                time.sleep(WATCH_INTERVAL)
+                with _TICK_LOCK:
+                    path = str(_TICK.get("path") or "")
+                    since = float(_TICK.get("since") or 0.0)
+                    last = float(_TICK.get("at") or 0.0)
+                now = time.monotonic()
+                if path:
+                    limit = _SLOW_PATH_OK.get(path, STALL_SECONDS)
+                    elapsed = now - since
+                    if elapsed > limit and dumped_for != path + str(int(since)):
+                        dumped_for = path + str(int(since))
+                        f = _dump_stall(debug_dir, "请求超时未返回", path, elapsed)
+                        print(f"[STALL] {path} 已跑 {elapsed:.0f} 秒（上限 {limit}s）"
+                              f" → 栈已写到 {f.name}")
+                    continue
+                gap = now - last
+                if gap > STALL_SECONDS and dumped_for != "idle":
+                    dumped_for = "idle"
+                    f = _dump_stall(debug_dir, "心跳停摆（无请求在跑但事件循环不动）",
+                                    "", gap)
+                    print(f"[STALL] 心跳停摆 {gap:.0f} 秒 → 栈已写到 {f.name}")
+            except Exception:                             # noqa: BLE001
+                pass                                       # 看门狗自己不许挂
+
+    th = threading.Thread(target=_loop, name="panel-watchdog", daemon=True)
+    th.start()
+    return th
+
+
 def app_factory() -> FastAPI:
     """**无参**工厂：给 uvicorn 的 `reload=True` 用（2026-11-03）。
 
@@ -2144,6 +2265,12 @@ def create_app(settings: Settings) -> FastAPI:
             print(f"[OK] 线程池上限 {old} -> 100（防长请求占满导致面板假死）")
         except Exception as exc:                          # noqa: BLE001
             print(f"[WARN] 调线程池上限失败（不影响启动）：{type(exc).__name__}: {exc}")
+        # ---- 启动看门狗：卡死超 60 秒自动 dump 所有线程栈 ----
+        try:
+            _start_watchdog(settings.data_dir / "debug")
+            print(f"[OK] 看门狗已启动（请求超 {STALL_SECONDS} 秒未返回则 dump 线程栈）")
+        except Exception as exc:                          # noqa: BLE001
+            print(f"[WARN] 启动看门狗失败（不影响启动）：{type(exc).__name__}: {exc}")
         yield
         # ---- 关闭时（暂无清理）----
 
@@ -2220,13 +2347,27 @@ def create_app(settings: Settings) -> FastAPI:
         t0 = time.monotonic()
         path = request.url.path
         method = request.method
+        # 更新心跳（2026-12-09）：看门狗据此判断「卡在哪」。SSE 不算 —— 它本来就不结束。
+        if path != "/api/events":
+            with _TICK_LOCK:
+                _TICK["at"] = t0
+                _TICK["path"] = f"{method} {path}"
+                _TICK["since"] = t0
         try:
             resp = await call_next(request)
         except Exception as exc:                          # noqa: BLE001
             ms = (time.monotonic() - t0) * 1000
             print(f"[req] {method} {path} {ms:.0f}ms  ❌ {type(exc).__name__}: {exc}")
+            if path != "/api/events":
+                with _TICK_LOCK:
+                    _TICK["path"] = ""
             raise
         ms = (time.monotonic() - t0) * 1000
+        # 请求结束：清掉「在跑」标记
+        if path != "/api/events":
+            with _TICK_LOCK:
+                _TICK["path"] = ""
+                _TICK["at"] = time.monotonic()
         # ⚠ SSE 长连接（`/api/events`）本来就不会结束，打日志只会刷屏且无意义。
         if path == "/api/events":
             return resp
