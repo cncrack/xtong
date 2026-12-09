@@ -293,3 +293,63 @@ def test_done_table_has_no_ops_column():
     assert m.group(2) == "3", (
         f"已完成区应为 3 列（节/学时/练习），实际 {m.group(2)} —— "
         "colspan 会算错")
+
+
+# ------------------------------------------------- 已完成区必须有「做练习」按钮
+
+def test_done_section_has_practice_button():
+    """已完成区的「练习」列必须带「做练习」按钮。
+
+    ⚠ 2026-12-09 事故：我把已完成区的「操作」列删了（那列永远显示「—」），
+    **但「做练习」按钮原来就在操作列里** —— 按钮跟着消失，
+    用户实拍「做练习按钮没有了，那我怎么做练习呢」。这是我自己引入的回归。
+
+    修法：`practiceCell(row, withState)` 增加参数，已完成区把按钮嵌进练习列。
+    """
+    i = PAGE.find("function practiceCell(")
+    assert i > 0
+    sig = PAGE[i:PAGE.find(")", i) + 1]
+    assert "withState" in sig, f"practiceCell 应该接收 withState 参数：{sig}"
+
+    seg = PAGE[i:i + 3000]
+    assert "doWork(this)" in seg, "练习列里没有「做练习」按钮"
+    assert "!withState && workBtnHtml" in seg, (
+        "按钮只在已完成区（withState=false）嵌入练习列")
+
+
+def test_practice_cell_called_with_withState():
+    """调用点必须把 withState 传进去，否则按钮永远不出现。"""
+    assert "practiceCell(row, withState)" in PAGE
+    assert "practiceCell(row)" not in PAGE
+
+
+# ------------------------------------------------- 列宽：fixed + 显式比例
+
+def test_table_uses_fixed_layout():
+    """节表格必须 `table-layout:fixed`。
+
+    ⚠ 2026-12-09 用户实拍「节的列太宽，节与学时之间距离隔得太宽」：
+    根因是 `table-layout:auto` —— 浏览器把剩余宽度**全分给内容最长的节名列**，
+    节名只有 8~20 字符却占约 75%，右侧大片空白。
+    """
+    assert "table-layout:fixed" in PAGE.replace(" ", "")
+
+
+def test_column_widths_are_explicit():
+    """两区都要有显式列宽（不许靠内容自动分配）。"""
+    # 待学区 5 列
+    assert "details.blk.todo>.body" in PAGE
+    # 已完成区 3 列
+    assert "details.blk:not(.todo)>.body" in PAGE
+    # 练习列给足（用户说「学时与练习之间太窄」）
+    import re
+    m = re.search(r"details\.blk:not\(\.todo\)>\.body td:nth-child\(3\)\{width:(\d+)%", PAGE)
+    assert m, "找不到已完成区第 3 列（练习）的宽度"
+    assert int(m.group(1)) >= 35, f"练习列只有 {m.group(1)}%，用户说过太窄"
+
+
+def test_section_name_truncates():
+    """节名过长时用省略号，不撑破固定列宽。"""
+    i = PAGE.find("table-layout:fixed")
+    seg = PAGE[i:i + 2500]
+    assert "text-overflow:ellipsis" in seg

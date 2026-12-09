@@ -541,13 +541,48 @@ button:disabled{opacity:.45;cursor:not-allowed}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 /* 节列表：节名列占剩余空间、其余列按内容宽度 → 长节名换行时其他列不被挤扁 */
-details.blk>.body table{table-layout:auto;width:100%}
+/* ⚠ 2026-12-09 改 auto -> fixed：auto 会把余量全分给内容最长的节名列，
+   导致「节名只 10 来个字却占 75% 宽、右侧大片空白」（用户实拍）。
+   列宽在下方「节列表列宽」段显式给。 */
+details.blk>.body table{table-layout:fixed;width:100%}
 details.blk>.body table td:first-child{width:auto}
 /* 「操作」列按内容宽度（节名列占剩余空间 → 长节名换行时其他列不被挤扁）。
    ⚠ 只约束**最后一列**；早先把「练习」列也按内容宽度，结果它被压窄、
    「可做 #15263」折成两行（2026-11-03 截图）。 */
 details.blk>.body table th:last-child,details.blk>.body table td:last-child{width:1%;
                                                                      white-space:nowrap}
+/* ============ 节列表列宽（2026-12-09）============
+   ⚠ **必须放在上面的 `:last-child{width:1%}` 之后** ——
+   那条 `td:last-child{width:1%}` 会覆盖本段任何 width 声明
+   （同优先级 0,3,1，且它在前面；我第一版把列宽放在文件后面一处
+   完全不同的位置，结果被这条吃掉，用户截图里「学时和练习挤在最右边」就是它）。
+
+   用户 2026-12-09 实拍两个问题：
+     · 「节的列太宽，节与学时之间距离隔得太宽」-> 根因 table-layout:auto
+       把余量全给内容最长的节名列（只 8~20 字符却占约 75%）
+     · 「学时与练习之间列宽太窄」-> 练习列没给足
+   解决：table-layout:fixed + 显式百分比。 */
+/* 待学区（5 列：节/学时/状态/练习/操作） */
+details.blk.todo>.body th:nth-child(1),
+details.blk.todo>.body td:nth-child(1){width:30%}
+details.blk.todo>.body th:nth-child(2),
+details.blk.todo>.body td:nth-child(2){width:15%}
+details.blk.todo>.body th:nth-child(3),
+details.blk.todo>.body td:nth-child(3){width:13%}
+details.blk.todo>.body th:nth-child(4),
+details.blk.todo>.body td:nth-child(4){width:20%}
+details.blk.todo>.body th:nth-child(5),
+details.blk.todo>.body td:nth-child(5){width:22%}
+/* 已完成区（3 列：节/学时/练习）—— 练习列含「做练习」按钮，给足 38% */
+details.blk:not(.todo)>.body th:nth-child(1),
+details.blk:not(.todo)>.body td:nth-child(1){width:38%}
+details.blk:not(.todo)>.body th:nth-child(2),
+details.blk:not(.todo)>.body td:nth-child(2){width:20%}
+details.blk:not(.todo)>.body th:nth-child(3),
+details.blk:not(.todo)>.body td:nth-child(3){width:42% !important}
+/* 节名过长时省略号，不撑破固定列宽 */
+details.blk>.body td:nth-child(1){overflow:hidden;text-overflow:ellipsis;
+                                  white-space:nowrap}
 /* 练习列整体一行：「可做 #15263」不许折行 */
 details.blk>.body table td:nth-last-child(2){white-space:nowrap}
 /* 表格底部不留空：最后一行不画下边框（原来多出一条像空行） */
@@ -691,7 +726,19 @@ details.blk>.body .table-wrap{max-height:min(52vh,420px);overflow:auto;
    分工由此清晰：
      宽屏(≥761px) → min-width:0 + width:100%  自适应铺满，无横滑
      窄屏(≤760px) → min-width:440px           仍可横滑（AGENTS 375px 要求） */
-details.blk>.body .table-wrap table{min-width:0;width:100%}
+details.blk>.body .table-wrap table{min-width:0;width:100%;table-layout:fixed}
+/* ⚠ 2026-12-09 用户实拍：改成单列后「节的列太宽，节与学时之间距离隔得太宽」——
+   根因是 `table-layout:auto`：浏览器把剩余宽度**全分给内容最长的「节名」列**，
+   节名只有 8~20 字符却占了约 75%，右侧大片空白，学时/练习被挤到最右边。
+   改为 `table-layout:fixed` + 显式列宽：宽度按比例固定，不再由内容撑。
+
+   ## 列宽怎么定的（用户 2026-12-09 确认「学时与练习之间太窄」，所以练习列给足）
+   · 待学区 5 列：节 32% / 学时 15% / 状态 13% / 练习 18% / 操作 22%
+   · 已完成区 3 列：节 42% / 学时 18% / 练习 40%（练习列含「做练习」按钮）
+   ⚠ 用 `:nth-child` 按列序给宽 —— 两区列数不同，靠 `details.blk` 的子类区分不了，
+     所以按「第几个 td」适配：3 列时 nth-child(3) 是练习；5 列时 nth-child(3) 是状态。
+     两条规则用不同的父级选择器区分（`.blk` = 已完成，`.blk.todo` = 待学）。 */
+/* 列宽规则见下方「节列表列宽」段（必须放在 :last-child 规则之后才生效） */
 /* 行内元素不换行：按钮（做练习/学这节）曾被挤成两行「学这/节」，撑得行距忽高忽低 */
 details.blk>.body td button{white-space:nowrap}
 details.blk>.body td:nth-child(1){min-width:180px}
@@ -1226,7 +1273,7 @@ function stateTag(row) {
   return '<span class="tag t-none">未学习</span>';
 }
 
-function practiceCell(row) {
+function practiceCell(row, withState) {
   // 「做过的」要看得出来（2026-11-24 用户：「如果做过的，在面板的列表中状态要发生修改」）。
   // 做过 1 次和做过 5 次对用户的决策完全不同（要不要重做、上次是不是做砸了）。
   const times = Number(row.attempt_count || 0);
@@ -1271,10 +1318,23 @@ function practiceCell(row) {
   //   · 没做过 → 只留「可做」标签（要引导用户去做，需要看得见）
   //   · 做过了 → **不再拼「可重做」和「#id」**（信息全在 didTag 的 title 里），
   //     只留一个精简的「已做·100分」标签
+  // ⚠ 2026-12-09 修：**「做练习」按钮原来在「操作」列里**，而我把已完成区的
+  // 操作列删掉了 -> 按钮跟着消失，用户 2026-12-09 实拍「做练习按钮没有了，
+  // 那我怎么做练习呢」。这是我自己引入的回归。
+  //
+  // 现在：已完成区（withState=false）**把按钮嵌进「练习」列**，
+  // 待学区（withState=true）保持原样（按钮仍在「操作」列，那里还有「学这节」）。
+  const workBtnHtml = row.practice_ready
+    ? '<button class="mini primary" onclick="doWork(this)" data-id="' +
+      esc(row.exam_id) + '" data-sec="' + esc(row.platform_chapter_id) +
+      '" data-name="' + esc(row.name) + '">做练习</button>'
+    : "";
+  const tail = (!withState && workBtnHtml) ? " " + workBtnHtml : "";
+
   if (row.practice_ready) {
-    if (times) return didTag || '<span class="tag t-none">可重做</span>';
+    if (times) return (didTag || '<span class="tag t-none">可重做</span>') + tail;
     return '<span class="tag t-bank" title="课后练习已解锁（练习号 #' +
-      esc(row.exam_id) + '）">可做</span>';
+      esc(row.exam_id) + '）">可做</span>' + tail;
   }
   // ⚠ 正在学的节：平台此时 `practice_locked=true`（要学完才解锁），
   // 直接写「未解锁」会和旁边的「学习中」并排成**自相矛盾**的观感
@@ -1283,9 +1343,9 @@ function practiceCell(row) {
   if (row.state === "learning") {
     return didTag + (didTag ? " " : "") +
       '<span class="tag t-low" title="正在学：平台要学完这一节才开放课后练习">' +
-      "学完解锁</span>";
+      "学完解锁</span>" + tail;
   }
-  return didTag + (didTag ? " " : "") + '<span class="tag t-none">未解锁</span>';
+  return didTag + (didTag ? " " : "") + '<span class="tag t-none">未解锁</span>' + tail;
 }
 
 // ---------------------------------------------------------------- 账号表格
@@ -3065,7 +3125,7 @@ function secTableHtml(rows, withState, state) {
       '</td><td class="num">' + esc(row.done_minutes) + " / " +
       esc(row.required_minutes) + "分</td>" +
       (withState ? "<td>" + stateTag(row) + "</td>" : "") +
-      "<td>" + practiceCell(row) + "</td>" +
+      "<td>" + practiceCell(row, withState) + "</td>" +
       (withState ? "<td>" + (ops || '<span class="muted">—</span>') + "</td>" : "") +
       "</tr>";
   }

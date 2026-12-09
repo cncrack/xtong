@@ -97,3 +97,4 @@
 | G-41 | 选 test 却启动林鑫阳（勾选≠选中，`browserLabel` 用 `LABEL`） | 2026-12 | `BACKLOG-archive-2026-11.md` |
 | G-43 | 节列表整块空白（`secTableHtml` 引用 `state` 但它只是 `load()` 局部变量，全局叫 | 2026-12 | `BACKLOG-archive-2026-11.md` |
 | G-44 | 约定靠自觉 → 每次都要用户提醒才遵守 | 2026-12 | `BACKLOG-archive-2026-11.md` |
+| G-45 | 选项带引号但 AI 答无引号 → 精确匹配失败 → 整卷停止 | 2026-12 | `BACKLOG-archive-2026-11.md` |

@@ -178,8 +178,11 @@ def test_no_redundant_tags_when_done():
     """
     i = PAGE_SRC.find("if (row.practice_ready)")
     seg = PAGE_SRC[i:i + 700]
-    assert "if (times) return didTag" in seg, (
-        "做过练习时应只返回 didTag（短标签），不再拼「可重做」和 #id")
+    # ⚠ 2026-12-09：返回值现在带 `tail`（已完成区的「做练习」按钮），
+    # 所以断言从 `return didTag` 改成 `return (didTag || ...) + tail`。
+    assert "return (didTag ||" in seg, (
+        "做过练习时应返回短标签（不再拼「可重做」和 #id）")
+    assert "可重做" in seg, "找不到「可重做」兜底标签"
 
 
 def test_cell_padding_is_compact():

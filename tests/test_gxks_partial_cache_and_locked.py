@@ -66,7 +66,7 @@ class TestPartialCacheFlag(unittest.TestCase):
 class TestLearningPracticeCell(unittest.TestCase):
     def test_learning_row_not_labelled_unlocked(self):
         """learning 行不能显示「未解锁」（会与「学习中」矛盾）。"""
-        seg = PAGE.split("function practiceCell(row)", 1)[1]
+        seg = PAGE.split("function practiceCell(row, withState)", 1)[1]
         seg = seg.split("// ---------------------------------------------------------------- 账号表格", 1)[0]
         self.assertIn('row.state === "learning"', seg)
         self.assertIn("学完解锁", seg)
@@ -81,7 +81,7 @@ class TestLearningPracticeCell(unittest.TestCase):
         没做过 → `t-bank` + 「可做」；做过 → `t-none` + 「可重做」。
         所以断言不能钉死 `class="tag t-bank">可做`，要断言**这个分支存在**。
         """
-        seg = PAGE.split("function practiceCell(row)", 1)[1]
+        seg = PAGE.split("function practiceCell(row, withState)", 1)[1]
         seg = seg.split("// ---------------------------------------------------------------- 账号表格", 1)[0]
         self.assertIn("if (row.practice_ready)", seg)
         self.assertIn("t-bank", seg)

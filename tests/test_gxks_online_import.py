@@ -295,7 +295,7 @@ class TestAttemptAnnotation(unittest.TestCase):
 
     def test_page_shows_attempt_count(self):
         from xxt.panel_gxks.page import PAGE
-        seg = PAGE.split("function practiceCell(row)", 1)[1].split(
+        seg = PAGE.split("function practiceCell(row, withState)", 1)[1].split(
             "function ", 1)[0]
         self.assertIn("attempt_count", seg)
         self.assertIn("已做 ", seg)
