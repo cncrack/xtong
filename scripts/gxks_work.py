@@ -703,6 +703,22 @@ def main() -> int:
     mode = args.mode or str(gxks_cfg.get("work_mode", "ai"))
     do_fill = mode == "ai" and not args.no_fill
     do_submit = args.auto_submit or bool(gxks_cfg.get("auto_submit", False))
+    # ⚠ 2026-12-09：**面板开关优先**（DB 里的值覆盖 toml）。
+    #
+    # 用户要求「加面板开关」，面板保存走 `gxks_panel_settings.save()` 写
+    # `panel.auto_submit` 进 DB。脚本只读 toml 的话，面板改的开关就永远
+    # 读不到（和 2026-11-07 那个「前端提交了但白名单没放行 → 改了没效果」
+    # 是同一类坑，区别是这次是**读侧**漏了）。
+    #
+    # 与 `panel.reload` 同一套处理：DB 有值就用 DB 的，没有才回落到 toml。
+    # ⚠ **不需要重启**：脚本每次运行都重新读，存进 DB 后下次直接生效。
+    try:
+        from xxt.store import gxks_panel_settings as _gps
+        _db_auto = _gps.load(_db_path(settings)).get("auto_submit")
+    except Exception:                                     # noqa: BLE001
+        _db_auto = None
+    if _db_auto is not None:
+        do_submit = bool(_db_auto)
     if mode == "owner":
         print("[SKIP] 该账号作业策略=号主自理：请在浏览器里自己的做完")
         return EXIT_OK

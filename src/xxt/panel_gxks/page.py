@@ -1139,6 +1139,20 @@ button.mini{padding:3px 9px;font-size:13px}
           <span><input id="f-poll" type="number" min="1" max="60" step="1" value="4"> 秒</span>
           <div class="hint">面板每隔几秒拉一次数据（4 秒是默认值）。调大能省资源，调小更实时。</div>
         </div>
+        <!-- 自动交卷开关（2026-12-09 用户要求）：只给课后练习用，正式考试永远人工 -->
+        <div class="fld">
+          <label for="f-autosubmit">自动交卷</label>
+          <span><input id="f-autosubmit" type="checkbox"> 课后练习填完后自动交卷</span>
+          <div class="hint">
+            开启后，做练习时<b>4 项门禁全过</b>才自动交卷：<br>
+            ① 来自节列表「做练习」入口（正式考试不走这条路）<br>
+            ② 题库全覆盖（每题客观题 + 命中平台标准答案）<br>
+            ③ 平台未答检查通过（调平台自己的判断）<br>
+            ④ 二次验证无「不一致」<br>
+            任一不过就停下，等你人工确认。<br>
+            <b>保存后无需重启面板</b>，下次运行脚本即生效。
+          </div>
+        </div>
         <!-- 并发闸（P2a，2026-11-06）：同时跑几个账号的学习任务 -->
         <div class="fld">
           <label for="f-concurrency">同时学习上限</label>
@@ -4188,12 +4202,15 @@ async function loadPanelSettings() {
     const rel = el("f-reload"), poll = el("f-poll");
     const conc = el("f-concurrency"), jit = el("f-jitter");
     const fleet = el("f-fleet"), perrun = el("f-perrun");
+    const autosubmit = el("f-autosubmit");
     if (rel) rel.checked = s.reload !== false;
     if (poll) poll.value = s.poll_seconds || 4;
     if (conc) conc.value = s.max_concurrency || 2;
     if (jit) jit.value = (s.start_jitter === 0) ? 0 : (s.start_jitter || 30);
     if (fleet) fleet.value = s.fleet_daily_minutes || 0;
     if (perrun) perrun.value = s.sections_per_run || 3;
+    // ⚠ 默认关（`s.auto_submit` 为 undefined 时 !!undefined = false，安全）
+    if (autosubmit) autosubmit.checked = !!s.auto_submit;
     if (s.poll_seconds && s.poll_seconds * 1000 !== POLL_MS) {
       setPoll(s.poll_seconds);
     }
@@ -4204,8 +4221,10 @@ async function savePanelSettings() {
   const rel = el("f-reload"), poll = el("f-poll");
   const conc = el("f-concurrency"), jit = el("f-jitter");
   const fleet = el("f-fleet"), perrun = el("f-perrun");
+  const autosubmit = el("f-autosubmit");
   const body = {
     reload: !!(rel && rel.checked),
+    auto_submit: !!(autosubmit && autosubmit.checked),
     poll_seconds: Math.max(1, Math.min(60, Number(poll && poll.value) || 4)),
     // 1~20：**不许 0**（0 会被读成"不限"，而这一项的意思正是"限几个"）
     max_concurrency: Math.max(1, Math.min(20, Number(conc && conc.value) || 2)),
@@ -4228,6 +4247,7 @@ async function savePanelSettings() {
       // 界面仍显示用户输入的值，而后端是另一个值，用户完全看不出来。
       // （「改成 5 提示已保存、实际还是 2」就是这么发生的。）
       const s = (d.settings) || {};
+      if (autosubmit) autosubmit.checked = !!s.auto_submit;
       if (perrun) perrun.value = s.sections_per_run || 3;
       if (conc) conc.value = s.max_concurrency || 2;
       if (jit) jit.value = (s.start_jitter === 0) ? 0 : (s.start_jitter || 30);

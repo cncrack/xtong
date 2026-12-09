@@ -3371,7 +3371,8 @@ def create_app(settings: Settings) -> FastAPI:
         `max_concurrency` 仍是 **2**。
         """
         allowed = ("reload", "poll_seconds", "max_concurrency",
-                   "start_jitter", "fleet_daily_minutes", "sections_per_run")
+                   "start_jitter", "fleet_daily_minutes", "sections_per_run",
+                   "auto_submit")
         items = {k: body.get(k) for k in allowed if k in body}
         saved = gxks_panel_settings.save(_db_path(settings), items)
         _record(settings, "", "panel-settings",
@@ -3379,7 +3380,8 @@ def create_app(settings: Settings) -> FastAPI:
         # 把**真正落盘的值**回给前端：前端据此刷新控件，避免"界面显示 5、后端还是 2"
         return {"ok": True, "settings": saved,
                 "saved_keys": sorted(items),
-                "message": "已保存（热重载开关需重启面板才生效）"}
+                "message": "已保存（热重载开关需重启面板才生效；"
+                              "自动交卷开关下次运行脚本即生效）"}
 
     return app
 
