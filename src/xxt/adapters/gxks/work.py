@@ -495,7 +495,52 @@ def read_checked(frame: Any) -> dict[int, str]:
     return {int(k): str(v) for k, v in (data or {}).items() if str(k).isdigit()}
 
 
-def submit(page: Any) -> None:
+def chk_unanswered(page: Any) -> int | None:
+    """未答题数 —— 调**平台自己的** `chkUnAnswerTm()`，返回数字。
+
+    ## 为什么用平台的函数（2026-12-09 抓源码实证）
+
+    `ext_ExamControl.js` L327 实测源码：
+
+        function chkUnAnswerTm() {
+            var _unCount = 0;
+            for (var i = 1; i <= total; i++) {
+                if (!check_tx(i)) _unCount++;      // 逐题检查
+            }
+            return _unCount;
+        }
+
+    而 `check_tx(num)`（`ext_TMFunction.js` L797）：
+
+        function check_tx(num) {
+            da_arr = document.getElementsByName("tmda_" + num);
+            tmtx = document.getElementById("tmtx_" + num).value;
+            if (tmtx == 1 || tmtx == 2 || tmtx == 3) {   // 客观题
+                for (var i = 0; i < da_arr.length; i++)
+                    if (da_arr[i].checked) return true;
+            } else {                                      // 主观题
+                if (da_arr[0].value.replace(/ /g, "") != "") return true;
+            }
+            return false;
+        }
+
+    **这是平台的权威判断**（它自己交卷前就用这个数生成提示），
+    比自己数 radio 准确 —— 尤其是主观题（填空/问答）判「有没有内容」的规则。
+
+    :return: 未答题数；拿不到（帧不在/函数不存在）返回 None
+    """
+    for f in page.frames:
+        try:
+            if f.evaluate("() => typeof chkUnAnswerTm") == "function":
+                n = f.evaluate("() => chkUnAnswerTm()")
+                if isinstance(n, (int, float)):
+                    return int(n)
+        except Exception:                                   # noqa: BLE001
+            continue
+    return None
+
+
+def submit(page: Any, *, auto: bool = False) -> None:
     """交卷：必须调**按钮自己的函数 `SubmitExam()`**，不能直接 `frmExam.submit()`。
 
     ## 为什么（2026-11-27 实拍「试卷保存失败，请稍后再保存」）
@@ -515,7 +560,40 @@ def submit(page: Any) -> None:
     所以按「哪个帧里有 SubmitExam」去找，不认帧名（帧名改过一轮，见
     docs/gxks/gaoxiaokaoshi.md §2.11 第 18 条）。
     """
-    # ① 首选：找到有 SubmitExam 的帧，调它（会走完整前置）
+    # ① 自动交卷（auto=True）：**直接调 `btnSumbit_onclick()`**，绕过 confirm。
+    #
+    # ## 为什么不走 SubmitExam()（2026-12-09 抓源码实证）
+    #
+    # `ExamTmStepHeader` 的 `SubmitExam()` 实现：
+    #     if (ForbitOperate == "0")
+    #         parent...mainFrame.contentWindow.initialize();
+    #     else alert("请耐心等待，正在上传试卷！");
+    #
+    # 而 `initialize()`（`ExamTmStepDo` 里）末尾是：
+    #     var _tempCount = chkUnAnswerTm();
+    #     var _tempMsg = "确认提交答卷吗？";
+    #     if (_tempCount > 0) _tempMsg = "还有N道题未答，确认交卷吗？";
+    #     if (confirm(_tempMsg)) { bCanMessage = false; btnSumbit_onclick(); }
+    #
+    # **`confirm` 在无人值守时没人点「确定」** —— Playwright 默认会 dismiss
+    # （等于点「取消」）-> **根本不会交卷**，而且不报错，看起来像"交卷了但没反应"。
+    #
+    # `btnSumbit_onclick()` 是所有必要前置的真正实现：
+    #     ForbitOperate=1 -> stopclock() -> SaveMode=1 -> 写 LeftTime
+    #     -> PackAnswer() -> frmExam.submit()
+    # 直接调它 = 跳过 confirm，其余一步不差。
+    # **未答检查由调用方用 `chk_unanswered()` 自己做**（见 gxks_work.py 的门禁）。
+    if auto:
+        for f in page.frames:
+            try:
+                if f.evaluate("() => typeof btnSumbit_onclick") == "function":
+                    f.evaluate("() => btnSumbit_onclick()")
+                    return
+            except Exception:                               # noqa: BLE001
+                continue
+        # 没有 btnSumbit_onclick（老式页面）-> 退回原来的 SubmitExam 路径
+
+    # ② 手动/兜底：找到有 SubmitExam 的帧，调它（会走完整前置 + confirm）
     for f in page.frames:
         try:
             if f.evaluate("() => typeof SubmitExam") == "function":
@@ -523,7 +601,7 @@ def submit(page: Any) -> None:
                 return
         except Exception:                                   # noqa: BLE001
             continue
-    # ② 兜底：老路径 `frmExam.submit()`（只在没有 SubmitExam 的普通练习上）
+    # ③ 最后兜底：`frmExam.submit()`（只在既没有 btnSumbit_onclick 也没有 SubmitExam 时）
     for f in page.frames:
         try:
             if f.evaluate("() => typeof frmExam") == "object":

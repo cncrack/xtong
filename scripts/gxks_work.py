@@ -56,6 +56,46 @@ LOW_CONFIDENCE = 0.85
 EXIT_OK, EXIT_NO_PAGE, EXIT_LOGIN, EXIT_TYPE, EXIT_FAIL = 0, 2, 3, 4, 5
 
 
+def _back_to_list(page: Any) -> bool:
+    """交卷入库成功后，把浏览器**导航回学习入口**（课程列表）。
+
+    ## 为什么需要（2026-12-09 用户实测）
+
+    > 「现在在判分页停留，关不了，也没有办法返回课程列表页」
+
+    **判分页（`viewExam.aspx`）上没有任何返回/关闭入口**（实测只有 4 个
+    `viewType` 单选按钮）。而 `ExamMessage.aspx`（交卷成功页）上的「关闭」按钮
+    在 Chrome 里**必然失效** —— 抓到的源码：
+
+        function updateParent() {
+            if (window.external.MyClose) { ... }      // 旧 IE API，Chrome 无
+            if (window.opener.document...) { ... }    // opener=null -> 抛异常中断
+            window.close();                           // 非 open() 窗口，浏览器拒绝
+        }
+
+    三个条件全落空，所以用户点「关闭」毫无反应，只能从面板重新点「做练习」，
+    而每次都会**再开一个新标签**，越积越多。
+
+    ## 做法
+
+    直接 `goto(MAIN_PAGE)`（`selectors.MAIN_PAGE` = 学习入口，实测可用）。
+    导航后列表 iframe（`LibraryStudyList.aspx`）会自动加载，
+    面板侧 `_record_attempt_to_sections` 已把「已做 N 次」写进缓存，
+    前端 4 秒轮询 + 自动定位会滚到刚做的那一节。
+
+    :return: 是否导航成功（失败只打日志，不影响主流程）
+    """
+    from xxt.adapters.gxks import selectors as _sel
+    try:
+        page.goto(_sel.MAIN_PAGE, wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_timeout(1200)
+        print(f"      已返回学习入口：{_sel.MAIN_PAGE.split('?')[0]}")
+        return True
+    except Exception as exc:                               # noqa: BLE001
+        print(f"      [WARN] 返回学习入口失败（不影响结果）：{type(exc).__name__}: {exc}")
+        return False
+
+
 def _record_attempt_to_sections(settings, label: str, section_id: str,
                                 bundle: dict) -> bool:
     """交卷入库后，把**平台判分页的真实成绩**回写到节列表缓存。
@@ -781,6 +821,13 @@ def main() -> int:
         checked: dict[int, str] = {}
         # G-7：交卷后回收的判分结果（没交卷时保持 None，不参与 result）
         graded_bundle: dict | None = None
+        # ⚠ 2026-12-09 修**顺序 bug**：`build_review()` 原来在交卷**之后**才调
+        # （原 L854），所以「风险未清不自动交卷」这个保护**从来没生效过** ——
+        # 代码先 `gwork.submit(page)` 交卷，后面才判断 `auto_eligible` 并把
+        # `do_submit = False`，此时已经交完了（那行 `auto submit skipped` 纯属误导）。
+        # 现在提到 `do_fill` 之前算，**交卷前**就用它做门禁。
+        review = build_review(plan, low_confidence=LOW_CONFIDENCE)
+
         if do_fill:
             print("[4/4] 回填（不提交）…")
             filled = gwork.fill_answers(
@@ -790,50 +837,102 @@ def main() -> int:
                      if checked.get(p["ordinal"]) not in (p["keys"] or [])]
             if wrong:
                 raise gwork.WorkError("structure", f"回填后回读不一致：第 {wrong} 题")
+
+            # ===== 自动交卷 4 项门禁（2026-12-09 用户拍板，**全过才交**）=====
+            #
+            # 用户原话：「自动交卷只针对课程章节后面的练习，如果是考试还是要人工确认」
+            #          「加一个『二次验证不一致时不自动交卷』的保护」
+            #
+            # ① 入口：能走到这里就说明是「节列表 → 做练习」（有 section_id），
+            #    正式考试不走这个入口 —— 天然满足。
+            # ② 题库：`auto_eligible` 要求**每题客观题且命中平台 site 标准答案**。
+            # ③ 平台未答检查：直接调平台自己的 `chkUnAnswerTm()`（权威）。
+            # ④ 二次验证：任何一题 `verify.agree == False` 都不交。
             if do_submit:
-                print("[!!] auto_submit=true → 交卷")
-                gwork.submit(page)      # submit 现在需要整个 page（SubmitExam 在 Header 帧里）
-                # G-7（2026-11-24 用户方案 A）：交卷成功后**立刻回收判分页入库**。
-                #
-                # 为什么必须在这里做：平台只在判分页（`viewExam.aspx`）显示「标准答案」，
-                # 那是**平台官方答案**（不是 AI 推的），也是题库唯一的可信来源。
-                # 离开这个页面就再也拿不到了（除非重新做一遍）。
-                #
-                # ⚠ 入库失败**绝不能影响交卷结果**：交卷是既成事实，入库只是附加收益。
-                # 所以整段包在 try 里，出错只记日志。
-                try:
-                    print("[5/5] 等判分页并入库（客观题）…")
-                    graded = gwork.wait_graded(page)
-                    graded_bundle = practice.parse_review_online(
-                        account_label=label,
-                        review_url=graded["url"], review_html=graded["html"],
-                        raw_rows=paper["raw_rows"],
-                        type_map=paper.get("type_map") or {},
-                        exercise_id=args.exercise_id,
-                        section_id=args.section_id,
-                        section_name=args.section_name,
-                        start_time="")
-                    saved = gxks_questions.import_bundle(db, graded_bundle)
-                    print(f"      入库 {'新增' if saved.get('inserted') else '已存在'} "
-                          f"{saved.get('questions')} 题"
-                          f"（题目全入；答案只入客观题）")
-                    # 平台官方答案 = 已核验，不必继续挂在待确认清单上（用户 2026-11-24）
-                    site_ordinals = [
-                        q["ordinal"] for q in (graded_bundle.get("questions") or [])
-                        if is_objective(q.get("type_code", ""))
-                        and (q.get("answer") or {}).get("standard_source") == "site"]
-                    cleared = gxks_pending.verify_by_site_answer(
-                        db, account_label=label, exercise_id=args.exercise_id,
-                        ordinals=site_ordinals)
-                    if cleared:
-                        print(f"      待确认清单：{cleared} 题已按平台标准答案标为已核验")
-                    # 2026-12-08：把平台判分页的真实成绩回写到节列表缓存，
-                    # 面板 4 秒轮询就能看到「已做 N 次 · X/Y 分」（秒级，不用手动刷新）。
-                    _record_attempt_to_sections(
-                        settings, label, args.section_id, graded_bundle)
-                except Exception as exc:                       # noqa: BLE001
-                    print(f"[WARN] 判分页入库未完成：{type(exc).__name__}: {exc}")
-                    print("       交卷本身已成功，不受影响。")
+                skip_reasons: list[str] = []
+                if not review["auto_eligible"]:
+                    c = review["counts"]
+                    skip_reasons.append(
+                        "题库未全覆盖（题库 %s / AI %s / 风险 %s）"
+                        % (c.get("bank"), c.get("ai"), c.get("risk")))
+                un = gwork.chk_unanswered(page)
+                if un is None:
+                    skip_reasons.append("拿不到平台的未答数（chkUnAnswerTm 不可用）")
+                elif un > 0:
+                    skip_reasons.append(f"平台报还有 {un} 题未答")
+                bad_verify = [
+                    p["ordinal"] for p in plan
+                    if isinstance(p.get("verify"), dict)
+                    and p["verify"].get("agree") is False]
+                if bad_verify:
+                    skip_reasons.append(f"二次验证不一致：第 {bad_verify} 题")
+
+                if skip_reasons:
+                    print("[!] 自动交卷已跳过（等你人工确认）：")
+                    for r in skip_reasons:
+                        print(f"      - {r}")
+                    do_submit = False
+                else:
+                    print("[!!] 自动交卷门禁全过"
+                          "（题库全覆盖 + 平台无未答 + 二次验证一致）→ 交卷")
+                    # ⚠ `auto=True`：直接调 `btnSumbit_onclick()` 绕过 confirm。
+                    # 走 `SubmitExam()` 会弹 confirm，无人值守时 Playwright 默认
+                    # dismiss（= 点「取消」）→ **根本不交卷且不报错**（详见 work.submit 注释）。
+                    gwork.submit(page, auto=True)
+                    # G-7（2026-11-24 用户方案 A）：交卷成功后**立刻回收判分页入库**。
+                    #
+                    # 为什么必须在这里做：平台只在判分页（`viewExam.aspx`）显示「标准答案」，
+                    # 那是**平台官方答案**（不是 AI 推的），也是题库唯一的可信来源。
+                    # 离开这个页面就再也拿不到了（除非重新做一遍）。
+                    #
+                    # ⚠ 入库失败**绝不能影响交卷结果**：交卷是既成事实，入库只是附加收益。
+                    # 所以整段包在 try 里，出错只记日志。
+                    try:
+                        print("[5/5] 等判分页并入库（客观题）…")
+                        graded = gwork.wait_graded(page)
+                        graded_bundle = practice.parse_review_online(
+                            account_label=label,
+                            review_url=graded["url"], review_html=graded["html"],
+                            raw_rows=paper["raw_rows"],
+                            type_map=paper.get("type_map") or {},
+                            exercise_id=args.exercise_id,
+                            section_id=args.section_id,
+                            section_name=args.section_name,
+                            start_time="")
+                        saved = gxks_questions.import_bundle(db, graded_bundle)
+                        print(f"      入库 {'新增' if saved.get('inserted') else '已存在'} "
+                              f"{saved.get('questions')} 题"
+                              f"（题目全入；答案只入客观题）")
+                        # 平台官方答案 = 已核验，不必继续挂在待确认清单上（用户 2026-11-24）
+                        site_ordinals = [
+                            q["ordinal"] for q in (graded_bundle.get("questions") or [])
+                            if is_objective(q.get("type_code", ""))
+                            and (q.get("answer") or {}).get("standard_source") == "site"]
+                        cleared = gxks_pending.verify_by_site_answer(
+                            db, account_label=label, exercise_id=args.exercise_id,
+                            ordinals=site_ordinals)
+                        if cleared:
+                            print(f"      待确认清单：{cleared} 题已按平台标准答案标为已核验")
+                        # 2026-12-08：把平台判分页的真实成绩回写到节列表缓存，
+                        # 面板 4 秒轮询就能看到「已做 N 次 · X/Y 分」（秒级，不用手动刷新）。
+                        _record_attempt_to_sections(
+                            settings, label, args.section_id, graded_bundle)
+                    except Exception as exc:                       # noqa: BLE001
+                        print(f"[WARN] 判分页入库未完成：{type(exc).__name__}: {exc}")
+                        print("       交卷本身已成功，不受影响。")
+                    # ===== 自动回学习入口（2026-12-09 用户要求）=====
+                    #
+                    # 用户原话：「交卷入库成功后，自动回到课程入口列表是不是更合理些」
+                    #          「现在在判分页停留，关不了，也没有办法返回课程列表页」
+                    #
+                    # 判分页**没有任何返回入口**（实测只有 viewType 单选），
+                    # 而 ExamMessage 的「关闭」按钮在 Chrome 里必然失效（window.opener
+                    # 为 null + window.close() 被浏览器拒绝）。
+                    # 所以由我们主动导航回 `selectors.MAIN_PAGE`。
+                    #
+                    # ⚠ 放在 `except` 之后、`if do_submit` 块内：**无论入库成败都回去**
+                    # —— 交卷是既成事实，用户不该被卡在判分页。
+                    _back_to_list(page)
         else:
             print("[4/4] 只出答案，未动页面（reference 模式）")
 
@@ -851,11 +950,10 @@ def main() -> int:
                   "reason": p["reason"],
                   **({"verify": p["verify"]} if "verify" in p else {})}
                  for p in plan]
-        review = build_review(plan, low_confidence=LOW_CONFIDENCE)
         pending_ids: list[int] = []
-        if do_fill and do_submit and not review["auto_eligible"]:
-            print("[!] risky items found -> auto submit skipped")
-            do_submit = False
+        # ⚠ 2026-12-09：`build_review()` 已提前到 `do_fill` 之前（门禁要在交卷前），
+        # 这里不再重复计算；原来那行 `if ... not auto_eligible: do_submit=False`
+        # 是**死代码**（交卷早已发生），已随顺序修复一并删除。
 
         result = {
             "ok": True, "label": label, "mode": mode,

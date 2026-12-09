@@ -251,8 +251,12 @@ class TestWorkScriptWiring(unittest.TestCase):
 
         ⚠ 2026-11-27：`submit()` 的入参从 `paper["frame"]` 改成 `page`
         （交卷必须调 Header 帧的 `SubmitExam()`，不能直接 `frmExam.submit()`）。
+
+        ⚠ 2026-12-09：调用点变成 `gwork.submit(page, auto=True)`（绕过 confirm），
+        所以**不能再按 `gwork.submit(page)` 切分** —— 注释里也有那个子串，
+        会切到错的位置（实测踩过，body 里根本没有 try）。
         """
-        seg = self.SRC.split("gwork.submit(page)", 1)[1]
+        seg = self.SRC.split("gwork.submit(page, auto=True)", 1)[1]
         body = seg.split("else:", 1)[0]
         self.assertIn("try:", body)
         self.assertIn("except Exception", body)
