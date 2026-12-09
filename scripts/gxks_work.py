@@ -1077,7 +1077,17 @@ def main() -> int:
         # 原来写死 60 秒，实拍就超时了（[WARN] 交卷后没等到判分页）。
         # 给足 5 分钟，且独立于「等你核对」的 work_review_timeout。
         graded_timeout = int(gxks_cfg.get("work_review_graded_timeout", 300))
-        if work_review and result.get("filled"):
+        # ⚠ 2026-12-10 修的真 bug：原来条件是 `if work_review and result.get("filled"):`
+        # —— **自动交卷成功后也会进入人工复核驻留**。
+        #
+        # 用户实测：5.5 自动交卷成功、入库成功、已返回学习入口，但脚本**进程没退出**
+        # （在 `_await_confirm_and_reclaim` 里等「确认交卷」，最多 600 秒）。
+        # 于是面板认为「该账号有任务在跑」，点 5.6 做练习被拦。
+        #
+        # 修复：**已自动交卷（`submitted=True`）就不该再驻留** —— 交卷、入库、
+        # 回列表都做完了，没有需要人工确认的东西。
+        # 人工复核路径（没自动交卷、`submitted=False`）保持原有行为不变。
+        if work_review and result.get("filled") and not result.get("submitted"):
             # ⚠ 必须先断开 CDP：连着会吞掉你手动点交卷的 confirm（Q31）。
             # finally 里会再关一次（幂等，无副作用）。
             if session is not None:

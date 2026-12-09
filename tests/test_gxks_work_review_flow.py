@@ -36,7 +36,11 @@ class TestWorkReviewScript(unittest.TestCase):
 
     def test_disconnects_before_waiting(self):
         """驻留前必须断开 CDP，否则吞掉用户手动交卷的 confirm（Q31）。"""
-        seg = SCRIPT.split("if work_review and result.get(\"filled\"):", 1)[1][:600]
+        # ⚠ 2026-12-10：驻留条件加了 `and not result.get("submitted")`
+        # （已自动交卷不该再驻留），分隔串要跟着改，否则 split 定位不到。
+        seg = SCRIPT.split(
+            "if work_review and result.get(\"filled\") "
+            "and not result.get(\"submitted\"):", 1)[1][:600]
         close_at = seg.index("session.close()")
         call_at = seg.index("_await_confirm_and_reclaim(")
         self.assertLess(close_at, call_at, "必须先 close 再驻留等待")
