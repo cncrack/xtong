@@ -238,3 +238,58 @@ def test_render_sections_writes_html_once():
     code_lines = [l for l in seg.split("\n") if not l.lstrip().startswith("//")]
     n = sum(1 for l in code_lines if "box.innerHTML = html;" in l)
     assert n == 1, f"应为 1 次，实际 {n}"
+
+
+# ------------------------------------------------- 布局：上下排列（2026-12-09）
+
+def test_sections_are_stacked_not_side_by_side():
+    """待学/已完成必须**上下排列**（单列），不许并排两列。
+
+    ⚠ 2026-12-09 用户要求重新布局。根因：并排时每区只有约 550px，
+    5 列塞不下 -> 反复出现横滑条（我改过 min-width、padding、标签缩短 3 次，
+    都是治标）。改单列后每区约 1100px，横滑条从根上消失。
+    """
+    import re
+    # 宽屏（min-width:1000px）块里的 sec-cols 必须是 1fr 单列
+    i = PAGE.find("@media (min-width:1000px)")
+    assert i > 0, "找不到宽屏 media 块"
+    j = PAGE.find("@media", i + 10)
+    seg = PAGE[i:j if j > 0 else len(PAGE)]
+    m = re.search(r"#sec-sections \.sec-cols\{display:grid;grid-template-columns:([^;]+);", seg)
+    assert m, "宽屏块里找不到 sec-cols 规则"
+    assert m.group(1).strip() == "1fr", (
+        f"宽屏下 sec-cols 应为单列 1fr，实际 {m.group(1)!r} —— 两列会挤出横滑条")
+
+
+def test_no_duplicate_sec_cols_media():
+    """sec-cols 的 @media 规则不许重复定义（原来有 3 处一模一样的 1fr）。
+
+    重复定义不会报错但会让后人搞不清哪条生效 —— 2026-12-09 清理过。
+    """
+    import re
+    n = len(re.findall(r"#sec-sections \.sec-cols\{display:grid", PAGE))
+    assert n <= 2, f"sec-cols 的 display:grid 规则有 {n} 处，应 <=2（宽屏 + 窄屏各一）"
+
+
+def test_done_table_has_no_ops_column():
+    """已完成区（withState=false）不许输出「操作」列 —— 那列永远是「—」，白占宽。
+
+    ⚠ 关键：**表头、行体、colspan 三处必须同时改**。
+    我第一版只改了表头和行体，`cols = withState ? 5 : 4` 还是 4，
+    导致分组标题行 colspan 算错、宽度对不齐。
+    """
+    i = PAGE.find("function secTableHtml(")
+    seg = PAGE[i:PAGE.find("\nasync function ", i) if "\nasync function " in PAGE[i:] else len(PAGE)]
+
+    # ① 表头：操作列受 withState 控制
+    assert '(withState ? "<th>操作</th>" : "")' in seg, "表头没去掉已完成区的操作列"
+    # ② 行体：操作单元格受 withState 控制
+    assert 'withState ? "<td>" + (ops' in seg, "行体没去掉已完成区的操作单元格"
+    # ③ colspan：已完成区是 3 列
+    import re
+    m = re.search(r"const cols = withState \? (\d+) : (\d+)", seg)
+    assert m, "找不到 cols 定义"
+    assert m.group(1) == "5", f"待学区应为 5 列，实际 {m.group(1)}"
+    assert m.group(2) == "3", (
+        f"已完成区应为 3 列（节/学时/练习），实际 {m.group(2)} —— "
+        "colspan 会算错")

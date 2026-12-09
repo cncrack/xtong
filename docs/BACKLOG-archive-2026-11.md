@@ -163,6 +163,7 @@
 | G-41 | 选 test 却启动林鑫阳（勾选≠选中，`browserLabel` 用 `LABEL`）| 2026-11-30 | devlog `2026-11-30-01`，`test_gxks_browser_label_selection.py` 5 条 |
 
 
+| G-44 | 约定靠自觉 → 每次都要用户提醒才遵守 | 2026-11-30 | devlog `2026-11-30-03`，`scripts/preflight.py` + `test_preflight_and_conventions.py` 12 条 |
 ## 2026-12-08 归档
 
 | 编号 | 问题一句话 | 修复日期 | 证据 |

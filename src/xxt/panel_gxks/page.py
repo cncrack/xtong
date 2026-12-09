@@ -103,17 +103,19 @@ section{grid-column:span 12;background:var(--card);border:1px solid var(--line);
    thead 的 sticky 就永远不生效。让 #accounts 当唯一的滚动容器。 */
   .split-main>#accounts .table-wrap{overflow:visible;max-height:none;
                                     border:0;border-radius:0}
-  /* 节进度的待学/已完成并排 */
-  #sec-sections .sec-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px;
+  /* 节进度的待学/已完成：**上下排列，不并排**（2026-12-09 用户要求重新布局）。
+     ⚠ 原来这里是 `1fr 1fr`（两列并排），每区只有约 550px —— 5 列塞不下，
+     于是反复出现「已完成」列表的水平滚动条，我前后改了 3 次（min-width、
+     padding、标签缩短）都是治标。**宽度不够是根本原因**，改单列后每区约
+     1100px，横滑条从根上消失。
+     纵向变长用 `.table-wrap{max-height:min(52vh,420px)}` + 内部滚动兜住。 */
+  #sec-sections .sec-cols{display:grid;grid-template-columns:1fr;gap:12px;
                           align-items:start}
 }
 @media (max-width:999px){
   #view-accounts .split{display:flex;flex-direction:column;gap:14px}
   .split-main,.split-side{background:var(--card);border:1px solid var(--line);
                           border-radius:12px;padding:16px 18px}
-  #sec-sections .sec-cols{display:grid;grid-template-columns:1fr;gap:12px}
-}
-@media (max-width:999px){
   #sec-sections .sec-cols{display:grid;grid-template-columns:1fr;gap:12px}
 }
 /* ================================================================ 移动端适配
@@ -3016,12 +3018,19 @@ function secTableHtml(rows, withState, state) {
   //   ① 作用域清晰，不会再出现「同名不同域」的混淆；
   //   ② 函数可独立测试（不用先摆好全局）；
   //   ③ 以后要更多状态时加参数即可，不会散落成隐式依赖。
-  const cols = withState ? 5 : 4;
+  // ⚠ 2026-12-09：已完成区去掉「操作」列后只有 **3 列**（节/学时/练习），
+  // 原来是 4。这里必须同步改，否则分组标题行（`<tr class="grp">`）的
+  // `colspan` 算错 -> 那一行宽度和表格对不齐。
+  const cols = withState ? 5 : 3;
   const multi = new Set(rows.map(r => r.category || "")).size > 1;
   let lastCat = null;
+  // ⚠ 2026-12-09：已完成区**不再输出「操作」列**。
+  // 那一列在已完成区永远是「—」（已完成没有「学这节」，练习入口在「练习」列里），
+  // 白占宽度。去掉后已完成区 4 列 -> 3 列，配合单列布局宽度更宽裕。
   let html = '<div class="table-wrap"><table><thead><tr><th>节</th>' +
     '<th class="num">学时（已学/要求）</th>' + (withState ? "<th>状态</th>" : "") +
-    "<th>练习</th><th>操作</th></tr></thead><tbody>";
+    "<th>练习</th>" + (withState ? "<th>操作</th>" : "") +
+    "</tr></thead><tbody>";
   for (const row of rows) {
     const cat = row.category || "";
     if (multi && cat !== lastCat) {          // 多课程/多章节才插分组小标题
@@ -3056,8 +3065,9 @@ function secTableHtml(rows, withState, state) {
       '</td><td class="num">' + esc(row.done_minutes) + " / " +
       esc(row.required_minutes) + "分</td>" +
       (withState ? "<td>" + stateTag(row) + "</td>" : "") +
-      "<td>" + practiceCell(row) + "</td><td>" +
-      (ops || '<span class="muted">—</span>') + "</td></tr>";
+      "<td>" + practiceCell(row) + "</td>" +
+      (withState ? "<td>" + (ops || '<span class="muted">—</span>') + "</td>" : "") +
+      "</tr>";
   }
   return html + "</tbody></table></div>";
 }

@@ -533,11 +533,30 @@ class TestLayout20261031(unittest.TestCase):
         body = PAGE.split("function hl(", 1)[1].split("\nfunction ", 1)[0]
         self.assertIn("if (!q) return esc(s);", body)
 
-    # ⑤ 节进度并排
-    def test_todo_and_done_are_side_by_side(self):
+    # ⑤ 节进度布局
+    #
+    # ⚠ **2026-12-09 推翻 2026-10-31 的设计**：原来要求「待学/已完成并排」
+    #   （`.sec-cols{grid-template-columns:1fr 1fr}`）。
+    #   那是在列很少的时候定的，并排放得下。
+    #   后来列变多（学时 + 状态 + 练习 + 操作，练习列还带得分标签），
+    #   并排时每区只剩约 550px -> 反复出现「已完成」列表的水平滚动条。
+    #   我前后改过 min-width、padding、标签缩短 3 次都是**治标**；
+    #   用户 2026-12-09 明确要求重新布局 -> 改成**上下排列（单列）**，
+    #   每区约 1100px，横滑条从根上消失。
+    #   详细见 docs/devlog/2026-12-09-08-sections-stacked-layout.md
+    def test_sections_are_stacked(self):
+        """现在是**上下排列**（单列），不再并排。"""
         self.assertIn('class="sec-cols"', PAGE)
-        self.assertIn(".sec-cols{display:grid;grid-template-columns:1fr 1fr", PAGE)
-        # 窄屏要能堆叠，不能硬挤两列
+        # 宽屏块里必须是 1fr 单列
+        i = PAGE.find("@media (min-width:1000px)")
+        self.assertGreater(i, 0, "找不到宽屏 media 块")
+        j = PAGE.find("@media", i + 10)
+        seg = PAGE[i:j if j > 0 else len(PAGE)]
+        self.assertIn("#sec-sections .sec-cols{display:grid;grid-template-columns:1fr;",
+                      seg)
+        # 不许再出现并排两列
+        self.assertNotIn("grid-template-columns:1fr 1fr", seg)
+        # 窄屏仍能堆叠（本来单列，保持）
         self.assertIn("@media (max-width:999px){", PAGE)
 
 
