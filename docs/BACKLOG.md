@@ -115,6 +115,7 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 
 | 编号 | 问题一句话 | 修复日期 | 证据 |
 |---|---|---|---|
+| G-64 | `/api/state` 与 `/api/panel/settings` 的 `auto_submit` 不一致（前者只读 toml）→ 界面显示「关」而实际「开」 | 2026-12-11 | devlog `2026-12-11-01`，`test_gxks_state_auto_submit_consistent.py` 7 条 |
 | G-63 | 自动交卷后进程不退出、面板误报「有任务在跑」—— 驻留条件没排除已自动交卷的情况 | 2026-12-10 | devlog `2026-12-10-06`，`test_gxks_work_no_stay_after_submit.py` 4 条 |
 | G-62 | 自动交卷入库报「缺少 exam_start_id」—— 自动交卷路径调用 `parse_review_online` 漏传参数（与人工复核路径口径不一致）| 2026-12-10 | devlog `2026-12-10-05`，`test_gxks_parse_review_callers.py` 4 条 |
 | G-61 | 自动交卷后停在交卷页很久、列表不更新 —— `wait_graded` 只认 viewExam，平台实际停在 ExamMessage 不自动跳 | 2026-12-10 | devlog `2026-12-10-04`，`test_gxks_wait_graded_exammessage.py` 7 条 |
@@ -124,7 +125,6 @@ AES-256-GCM 加密（`data/secret.key` 不入库）、无凭据写入代码/日�
 | G-57 | 课后练习条件自动交卷（修了"门禁在交卷之后"的顺序 bug + confirm 静默失败）+ 交卷后自动回列表 | 2026-12-09 | devlog `2026-12-09-11`，`test_gxks_auto_submit.py` 14 条；1668 全绿 |
 | G-56 | 列宽改了两次不生效（文件里**两处** `td:last-child{width:1%}`，只删了一处）+ 表头右对齐显错位 | 2026-12-09 | devlog `2026-12-09-10`，`test_gxks_sections_scroll_ui.py` +5 条（含「不许有 last-child width 覆盖」「合计=100%」）|
 | G-55 | 已完成区「做练习」按钮消失（我把操作列删了，按钮就在那列）+ 列宽 auto 致节名列过宽 | 2026-12-09 | devlog `2026-12-09-09`，`test_gxks_sections_scroll_ui.py` +5 条 |
-| G-54 | 横滑条**根治**：待学/已完成两区并排每区仅 550px，5 列必然溢出 → 改上下排列（每区 1100px）| 2026-12-09 | devlog `2026-12-09-08`，`test_gxks_sections_scroll_ui.py` +3 条；**推翻 2026-10-31「并排」旧设计** |
 
 ---
 

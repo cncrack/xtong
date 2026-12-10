@@ -1771,6 +1771,44 @@ def _concurrency_limit(settings: Settings) -> int:
     return max(1, min(20, n))
 
 
+def _auto_submit(settings: Settings) -> bool:
+    """读「自动交卷」开关（默认关）。**DB 优先，回落 toml**。
+
+    ## 为什么要有这个函数（2026-12-11 修的真 bug）
+
+    `/api/state` 原来直接写：
+
+        "auto_submit": bool(settings.raw.get("gxks", {}).get("auto_submit", False)),
+
+    **只读 toml，不读 DB** —— 而面板开关保存的是 **DB**（`panel.auto_submit`）。
+    于是两个接口给出相反的值（实测）：
+
+        /api/state          -> auto_submit = False   ❌
+        /api/panel/settings -> auto_submit = True    ✅
+
+    前端 L3474 用 `state.auto_submit` 显示「本次作答 · 自动交卷：开/关」，
+    **于是实际开着、界面却显示「关」** —— 典型的骗人 bug
+    （与 2026-11-07「前端提交了但白名单没放行 → 改了没效果」同源：
+    都是「读/写的不是同一处」）。
+
+    ## 口径与其它配置项一致
+
+    `_concurrency_limit` / `_start_jitter` / `_sections_per_run` 都是
+    「`gxks_panel_settings.load(_db_path(settings))` + 异常回落默认值」。
+    本函数照同一套写，`auto_submit` 不再是例外。
+
+    ⚠ 读失败回 `False`（**宁可不自动交卷，也不误交**）。
+    """
+    try:
+        v = gxks_panel_settings.load(_db_path(settings)).get("auto_submit")
+    except Exception:                                      # noqa: BLE001
+        return False
+    if v is None:
+        # DB 没配 -> 回落 toml（与 gxks_work.py 的优先级一致：DB 有值用 DB）
+        return bool(settings.raw.get("gxks", {}).get("auto_submit", False))
+    return bool(v)
+
+
 def _start_jitter(settings: Settings) -> float:
     """读「启动错峰」秒数（0~120，默认 30）。0 = 不错峰。"""
     try:
@@ -2508,7 +2546,9 @@ def create_app(settings: Settings) -> FastAPI:
             "label": label,
             "course": sections_course,
             "courses_cached": courses_cached,
-            "auto_submit": bool(settings.raw.get("gxks", {}).get("auto_submit", False)),
+            # ⚠ 2026-12-11 修：原来直接读 toml，与面板开关（存 DB）不一致，
+            # 导致界面显示「关」而实际是「开」。改走 `_auto_submit()`（DB 优先）。
+            "auto_submit": _auto_submit(settings),
             # 并发闸状态（P2a，2026-11-06）：批量栏要显示「并发 2/2」并在满时给红标签。
             # `live_study` 只数 study 任务（节列表/练习不占学习并发位，见 `_live_study_count`）。
             "limit_concurrency": _concurrency_limit(settings),
